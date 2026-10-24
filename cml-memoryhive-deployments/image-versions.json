@@ -1,0 +1,32 @@
+{
+  "local": {
+    "cml-memoryhive-backend": "docker.io/maheshk172/cml-memoryhive-backend:local",
+    "cml-memoryhive-worker": "docker.io/maheshk172/cml-memoryhive-backend:local",
+    "cml-memoryhive-temporal-worker": "docker.io/maheshk172/cml-memoryhive-backend:local",
+    "cml-memoryhive-temporal-scheduler": "docker.io/maheshk172/cml-memoryhive-backend:local",
+    "cml-memoryhive-frontend": "docker.io/maheshk172/cml-memoryhive-frontend:local",
+    "postgres": "postgres:15.19-alpine",
+    "redis": "redis:7.4.11-alpine",
+    "minio": "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z"
+  },
+  "staging": {
+    "cml-memoryhive-backend": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-worker": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-temporal-worker": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-temporal-scheduler": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-frontend": "docker.io/maheshk172/cml-memoryhive-frontend:v0.0.0-0000000",
+    "postgres": "postgres:15.19-alpine",
+    "redis": "redis:7.4.11-alpine",
+    "minio": "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z"
+  },
+  "production": {
+    "cml-memoryhive-backend": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-worker": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-temporal-worker": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-temporal-scheduler": "docker.io/maheshk172/cml-memoryhive-backend:v0.0.0-0000000",
+    "cml-memoryhive-frontend": "docker.io/maheshk172/cml-memoryhive-frontend:v0.0.0-0000000",
+    "postgres": "postgres:15.19-alpine",
+    "redis": "redis:7.4.11-alpine",
+    "minio": "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z"
+  }
+}

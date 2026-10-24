@@ -1,0 +1,56 @@
+name: Mobile EAS Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Native platform to queue"
+        required: true
+        default: all
+        type: choice
+        options: [all, ios, android]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cml-memoryhive-mobile-eas-production-${{ inputs.platform }}
+  cancel-in-progress: false
+
+jobs:
+  queue-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: cml-memoryhive-mobile
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EAS_PLATFORM: ${{ inputs.platform }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cml-memoryhive-mobile/package-lock.json
+      - run: npm ci
+      - run: npm run eas:build:preflight
+      - run: npm run store:submission:check
+      - run: npm run store:check:ci
+      - name: Set up Expo and EAS
+        uses: expo/expo-github-action@v9
+        with:
+          eas-version: 24.3.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Queue production build
+        run: |
+          set -o pipefail
+          eas build --platform "$EAS_PLATFORM" --profile production --non-interactive --no-wait --freeze-credentials --json --message "GitHub Actions ${GITHUB_SHA}" | tee builds/eas-build-request.json
+      - name: Upload EAS build request
+        uses: actions/upload-artifact@v7
+        with:
+          name: cml-memoryhive-eas-${{ inputs.platform }}-${{ github.run_number }}
+          path: cml-memoryhive-mobile/builds/eas-build-request.json
+          if-no-files-found: error
+          retention-days: 30

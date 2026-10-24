@@ -1,0 +1,75 @@
+# See http://help.github.com/ignore-files/ for more about ignoring files.
+
+# Compiled output
+dist/
+tmp/
+out-tsc/
+bazel-out/
+cml-memoryhive-build/build/output/
+cml-memoryhive-build/runtime/.logs/
+cml-memoryhive-build/runtime/.pids/
+cml-memoryhive-mobile/builds/*
+!cml-memoryhive-mobile/builds/
+!cml-memoryhive-mobile/builds/README.md
+!cml-memoryhive-mobile/builds/eas-release-evidence.example.json
+!cml-memoryhive-mobile/builds/eas-release-evidence.json
+!cml-memoryhive-mobile/builds/native-artifacts.example.json
+!cml-memoryhive-mobile/builds/native-artifacts.json
+
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+playwright-report/
+test-results/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+evaluation-results/
+*.egg-info/
+.venv/
+venv/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+!.env.production.example
+!cml-memoryhive-build/runtime/.env.example
+!cml-memoryhive-deployments/.env.secrets.example
+
+# IDEs and editors
+.idea/
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.history/*
+
+# Miscellaneous
+.angular/cache/
+.sass-cache/
+/connect.lock
+/coverage
+/libpeerconnection.log
+testem.log
+/typings
+
+# System files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,75 @@
+{
+  "expo": {
+    "name": "Memoryhive",
+    "slug": "memoryhive",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "memoryhive",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/images/icon.png",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.codingmonkeylabs.memoryhive",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Choose screenshots to save in Memoryhive.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.codingmonkeylabs.memoryhive",
+      "versionCode": 1,
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#F7F8F6"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-image.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#F7F8F6"
+        }
+      ],
+      [
+        "expo-image-picker",
+        { "photosPermission": "Choose screenshots to save in Memoryhive." }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsWebPageWithMaxCount": 1,
+            "NSExtensionActivationSupportsImageWithMaxCount": 1
+          },
+          "androidIntentFilters": ["text/*", "image/*"]
+        }
+      ]
+    ],
+    "experiments": { "typedRoutes": true },
+    "extra": {
+      "eas": {
+        "projectId": "7fae7de6-5aad-4bdd-85fe-ff59e1e21b9a"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/7fae7de6-5aad-4bdd-85fe-ff59e1e21b9a"
+    }
+  }
+}

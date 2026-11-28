@@ -5,7 +5,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.budgets import DatabaseBudgetGuard
@@ -237,16 +237,34 @@ class EmbeddingPipeline:
     async def _persist_chunks(
         self, chunks: tuple[ContentChunk, ...], user_id: str
     ) -> None:
+        if not chunks:
+            return
+        item_id = chunks[0].item_id
+        analysis_version = chunks[0].analysis_version
         async with self.session_factory() as session:
             for chunk in chunks:
                 existing = await session.scalar(
-                    select(DocumentChunk.id).where(
+                    select(DocumentChunk).where(
                         DocumentChunk.item_id == chunk.item_id,
                         DocumentChunk.analysis_version == chunk.analysis_version,
                         DocumentChunk.ordinal == chunk.ordinal,
                     )
                 )
+                if existing and existing.content_hash == chunk.content_hash:
+                    continue
                 if existing:
+                    await session.execute(
+                        delete(ItemEmbedding).where(
+                            ItemEmbedding.item_id == chunk.item_id,
+                            ItemEmbedding.analysis_version == chunk.analysis_version,
+                            ItemEmbedding.chunk_id == existing.chunk_key,
+                        )
+                    )
+                    existing.chunk_key = chunk.chunk_id
+                    existing.text = chunk.text
+                    existing.start_offset = chunk.start_offset
+                    existing.end_offset = chunk.end_offset
+                    existing.content_hash = chunk.content_hash
                     continue
                 session.add(
                     DocumentChunk(
@@ -261,6 +279,27 @@ class EmbeddingPipeline:
                         content_hash=chunk.content_hash,
                     )
                 )
+            # Remove trailing chunks from an older same-version pass (for
+            # example, when a caption is shortened). This prevents their vectors
+            # from remaining eligible under the current analysis version.
+            stale = list(
+                await session.scalars(
+                    select(DocumentChunk).where(
+                        DocumentChunk.item_id == item_id,
+                        DocumentChunk.analysis_version == analysis_version,
+                        DocumentChunk.ordinal >= len(chunks),
+                    )
+                )
+            )
+            for chunk in stale:
+                await session.execute(
+                    delete(ItemEmbedding).where(
+                        ItemEmbedding.item_id == chunk.item_id,
+                        ItemEmbedding.analysis_version == chunk.analysis_version,
+                        ItemEmbedding.chunk_id == chunk.chunk_key,
+                    )
+                )
+                await session.delete(chunk)
             await session.commit()
 
     async def _index(
@@ -421,7 +460,7 @@ async def backfill_embeddings(
     async with pipeline.session_factory() as session:
         query = select(Item).where(
             Item.deleted_at.is_(None),
-            Item.extracted_text.is_not(None),
+            or_(Item.extracted_text.is_not(None), Item.visual_description.is_not(None)),
         )
         if cursor:
             query = query.where(Item.id > cursor)
@@ -435,6 +474,7 @@ async def backfill_embeddings(
                     item_id=item.id,
                     analysis_version=item.analysis_version,
                     extracted_text=item.extracted_text,
+                    visual_description=item.visual_description,
                     normalized_text=item.normalized_text,
                     language=item.language,
                 ),

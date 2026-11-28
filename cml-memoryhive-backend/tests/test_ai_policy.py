@@ -110,14 +110,25 @@ async def test_every_task_resolves_explicit_provider_model_and_capability() -> N
             }
         ),
     )
-    gateway = AIGateway([adapter])
+    external_vision = PolicyAdapter(
+        ProviderType.OPENROUTER,
+        frozenset({ProviderCapability.VISION}),
+    )
+    gateway = AIGateway([adapter, external_vision])
     settings = local_settings(
         ai_summarization_route="ollama:summary-model",
         ai_enrichment_route="ollama:enrichment-model",
         ai_embeddings_route="ollama:embedding-model",
         ai_reranking_route="ollama:reranking-model",
         ai_recall_route="ollama:recall-model",
-        ai_vision_route="ollama:vision-model",
+        ai_vision_route="ollama:moondream:1.8b",
+        ai_vision_fallback_routes=["openrouter:cloud-vision"],
+        ai_cross_provider_fallback_enabled=True,
+        openrouter_enabled=True,
+        openrouter_api_key=SecretStr("test-key"),
+        openrouter_model="cloud-vision",
+        ai_external_content_allowed=True,
+        ai_allowed_external_providers=["openrouter"],
     )
 
     expected_models = {
@@ -126,13 +137,15 @@ async def test_every_task_resolves_explicit_provider_model_and_capability() -> N
         AITask.EMBEDDINGS: "embedding-model",
         AITask.RERANKING: "reranking-model",
         AITask.RECALL: "recall-model",
-        AITask.VISION: "vision-model",
+        AITask.VISION: "moondream:1.8b",
     }
     for task in AITask:
         decision = resolve_task_policy(settings, gateway, task)
         assert decision.primary is not None
         assert decision.primary.provider == ProviderType.OLLAMA
         assert decision.primary.model == expected_models[task]
+        if task == AITask.VISION:
+            assert decision.fallbacks == ()
 
     unsupported = AIGateway(
         [PolicyAdapter(ProviderType.OLLAMA, frozenset({ProviderCapability.ENRICHMENT}))]
@@ -151,6 +164,15 @@ async def test_every_task_resolves_explicit_provider_model_and_capability() -> N
     )
     assert default_embedding.primary is not None
     assert default_embedding.primary.model == "nomic-embed-text"
+
+
+async def test_vision_rejects_non_local_routes_even_when_external_ai_is_allowed() -> None:
+    with pytest.raises(ValidationError, match="AI_VISION_ROUTE must be ollama"):
+        local_settings(
+            ai_vision_route="openrouter:cloud-vision",
+            ai_external_content_allowed=True,
+            ai_allowed_external_providers=["openrouter"],
+        )
 
 
 async def test_fallback_is_disabled_by_default_and_recorded_when_enabled() -> None:

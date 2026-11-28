@@ -427,6 +427,24 @@ class Settings(BaseSettings):
         for provider in self.ai_allowed_external_providers:
             if provider not in providers:
                 errors.append(f"unknown external AI provider: {provider}")
+        if self.ai_vision_route:
+            vision_provider, separator, vision_model = (
+                self.ai_vision_route.partition(":")
+            )
+            if (
+                vision_provider != "ollama"
+                or not separator
+                or vision_model != "moondream:1.8b"
+            ):
+                errors.append("AI_VISION_ROUTE must be ollama:moondream:1.8b")
+            if self.ollama_deployment_type not in {"local", "self_hosted"}:
+                errors.append(
+                    "AI_VISION_ROUTE requires a local or self-hosted Ollama deployment"
+                )
+            if not self.ollama_enabled or not self.ollama_base_url:
+                errors.append(
+                    "AI_VISION_ROUTE requires OLLAMA_ENABLED and OLLAMA_BASE_URL"
+                )
         for task in (
             "summarization",
             "enrichment",

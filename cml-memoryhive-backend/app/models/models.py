@@ -222,6 +222,7 @@ class Item(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     favicon_url: Mapped[str | None] = mapped_column(Text)
     extracted_text: Mapped[str | None] = mapped_column(Text)
+    visual_description: Mapped[str | None] = mapped_column(Text)
     normalized_text: Mapped[str | None] = mapped_column(Text)
     language: Mapped[str | None] = mapped_column(String(20))
     summary: Mapped[str | None] = mapped_column(Text)

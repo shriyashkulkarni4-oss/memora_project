@@ -5,7 +5,12 @@ from dataclasses import dataclass, field
 import pytest
 from sqlalchemy import func, select
 
-from app.ai.contracts import EmbeddingRequest, EmbeddingResult, ExtractedDocument
+from app.ai.contracts import (
+    EmbeddingRequest,
+    EmbeddingResult,
+    ExtractedDocument,
+    chunk_document,
+)
 from app.ai.embedding_pipeline import EmbeddingPipeline, backfill_embeddings
 from app.ai.gateway import (
     AIGateway,
@@ -112,6 +117,59 @@ async def test_unchanged_chunks_are_reused_across_analysis_versions_and_deleted(
     async with session_factory() as session:
         assert await session.scalar(select(func.count(DocumentChunk.id))) == 0
         assert await session.scalar(select(func.count(ItemEmbedding.id))) == 0
+
+
+async def test_caption_chunking_and_same_version_stale_vector_cleanup(
+    api_client_with_db,
+) -> None:
+    client, _storage, session_factory = api_client_with_db
+    user, headers = await register_and_login(client, "caption-chunks@example.com")
+    item = await create_item(client, headers, "original searchable OCR text")
+    adapter = FakeEmbeddingAdapter()
+    pipeline = EmbeddingPipeline(session_factory, AIGateway([adapter]), settings())
+    caption_only = ExtractedDocument(
+        item_id=item["id"],
+        analysis_version=1,
+        visual_description="A lighthouse above a rocky coastline",
+    )
+    chunks = chunk_document(caption_only, maximum_characters=80, overlap=0)
+    assert len(chunks) == 1
+    assert chunks[0].text == "Visual description:\nA lighthouse above a rocky coastline"
+
+    await pipeline.embed_document(
+        ExtractedDocument(
+            item_id=item["id"],
+            analysis_version=1,
+            extracted_text="old first chunk " * 4,
+        ),
+        user_id=user["id"],
+    )
+    await pipeline.embed_document(
+        ExtractedDocument(
+            item_id=item["id"],
+            analysis_version=1,
+            visual_description="short replacement caption",
+        ),
+        user_id=user["id"],
+    )
+    async with session_factory() as session:
+        stored_chunks = list(
+            await session.scalars(
+                select(DocumentChunk).where(DocumentChunk.item_id == item["id"])
+            )
+        )
+        stored_vectors = list(
+            await session.scalars(
+                select(ItemEmbedding).where(
+                    ItemEmbedding.item_id == item["id"],
+                    ItemEmbedding.analysis_version == 1,
+                )
+            )
+        )
+    assert len(stored_chunks) == 1
+    assert stored_chunks[0].text == "Visual description:\nshort replacement caption"
+    assert len(stored_vectors) == 1
+    assert stored_vectors[0].chunk_id == stored_chunks[0].chunk_key
 
 
 async def test_schema_change_creates_parallel_index_and_cursor_backfill_resumes(

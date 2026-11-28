@@ -143,6 +143,7 @@ class ProcessingWorker:
                             item_id=value.item_id,
                             analysis_version=value.analysis_version,
                             extracted_text=result.extracted_text,
+                            visual_description=result.visual_description,
                             normalized_text=result.normalized_text,
                             language=result.language,
                         ),

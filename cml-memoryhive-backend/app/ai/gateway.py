@@ -276,7 +276,18 @@ class AIGateway:
         self, provider: ProviderType, request: VisionRequest
     ) -> VisionResponse:
         adapter = self.require_capability(provider, ProviderCapability.VISION)
-        if len(request.content) > adapter.limits.maximum_payload_bytes:
+        if provider != ProviderType.OLLAMA or getattr(
+            adapter, "deployment_type", None
+        ) not in {"local", "self_hosted"}:
+            raise ProviderError(ProviderErrorCode.INVALID_REQUEST, provider)
+        # Ollama expands image bytes to base64 in the HTTP body; account for
+        # that expansion and the bounded prompt before dispatch.
+        payload_size = (
+            (len(request.content) * 4 + 2) // 3
+            + len(request.prompt.encode("utf-8"))
+            + 512
+        )
+        if payload_size > adapter.limits.maximum_payload_bytes:
             raise ProviderError(ProviderErrorCode.INVALID_REQUEST, provider)
         response = await self._execute(
             provider, ProviderCapability.VISION, lambda: adapter.vision(request)

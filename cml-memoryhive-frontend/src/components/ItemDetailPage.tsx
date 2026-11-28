@@ -64,6 +64,9 @@ export default function ItemDetailPage() {
   const TypeIcon = icons[item.type];
   const category = store.categories.find((record) => record.id === item.category_id);
   const previewUrl = item.metadata?.preview_url as string | undefined;
+  const imageAnalysis = item.metadata?.image_analysis as
+    | { objects?: unknown; stages?: { ocr?: string; vision?: string } }
+    | undefined;
 
   const beginEditing = () => {
     setTitle(item.title ?? '');
@@ -189,6 +192,15 @@ export default function ItemDetailPage() {
               <p>{item.notes}</p>
             </section>
           )}
+          {item.visual_description && (
+            <section className="content-section visual-description" aria-label="Image description">
+              <span className="section-label">Image description</span>
+              <p>{item.visual_description}</p>
+              {Array.isArray(imageAnalysis?.objects) && (
+                <small>Objects: {(imageAnalysis.objects as string[]).join(', ')}</small>
+              )}
+            </section>
+          )}
           {item.extracted_text && (
             <details className="extracted-text">
               <summary>Extracted text</summary>
@@ -223,6 +235,11 @@ export default function ItemDetailPage() {
             <span className="section-label">AI analysis</span>
             <div className={`status-row ${item.analysis_status}`}><i /><span>{item.analysis_status}</span></div>
             {item.analysis_error ? <p className="processing-error">{item.analysis_error}</p> : null}
+            {imageAnalysis?.stages ? (
+              <small>
+                OCR {imageAnalysis.stages.ocr ?? 'unknown'} | Vision {imageAnalysis.stages.vision ?? 'unknown'}
+              </small>
+            ) : null}
             {typeof (item.metadata?.enrichment as Record<string, unknown> | undefined)?.provider === 'string' ? (
               <small>{String((item.metadata?.enrichment as Record<string, unknown>).provider)} / {String((item.metadata?.enrichment as Record<string, unknown>).model || 'default')}</small>
             ) : null}

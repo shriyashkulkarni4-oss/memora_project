@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -19,7 +20,7 @@ import pypdf
 import pypdfium2
 import pytesseract
 from langdetect import DetectorFactory, LangDetectException, detect
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.ai.audit import AIRunContext, AIRunRecorder
 from app.ai.budgets import DatabaseBudgetGuard
@@ -31,7 +32,13 @@ from app.ai.contracts import (
     ExtractionInput,
 )
 from app.ai.factory import build_ai_gateway
-from app.ai.gateway import AIGateway, ProviderError, ProviderType, ProviderUsage
+from app.ai.gateway import (
+    AIGateway,
+    ProviderError,
+    ProviderType,
+    ProviderUsage,
+    VisionRequest,
+)
 from app.ai.policy import AITask, resolve_task_policy
 from app.ai.structured_enrichment import normalize_enrichment
 from app.config import Settings, get_settings
@@ -390,19 +397,126 @@ class ContentProcessor:
         content = await asyncio.to_thread(
             self.storage.get_file_bytes, value.asset_keys[0]
         )
+        stage_status = {"ocr": "failed", "vision": "disabled"}
+        warnings: list[str] = []
+        extracted = ""
+        visual_description = None
+        objects: list[str] = []
+        suggested_tags: list[str] = []
+        vision_provenance: dict[str, str | None] = {"provider": None, "model": None}
+        prepared_bytes = b""
+        prepared_image = None
 
-        def run_ocr() -> str:
-            with Image.open(BytesIO(content)) as image:
-                return self.ocr(image)
+        def prepare() -> tuple[Image.Image, bytes]:
+            with Image.open(BytesIO(content)) as source:
+                if source.width * source.height > 40_000_000:
+                    raise ValueError("Screenshot exceeds decoded pixel limit")
+                image = ImageOps.exif_transpose(source)
+                image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                image = image.convert("RGB")
+                output = BytesIO()
+                image.save(output, format="JPEG", quality=85, optimize=True)
+                return image.copy(), output.getvalue()
 
-        extracted = normalize_extracted_text(await asyncio.to_thread(run_ocr))
+        try:
+            prepared_image, prepared_bytes = await asyncio.to_thread(prepare)
+            extracted = normalize_extracted_text(
+                await asyncio.to_thread(self.ocr, prepared_image)
+            )
+            stage_status["ocr"] = "completed"
+        except Exception as exc:
+            warnings.append(f"ocr:{type(exc).__name__}")
+
+        route = None
+        if self.settings.ai_vision_route:
+            stage_status["vision"] = "failed"
+            try:
+                policy = resolve_task_policy(
+                    self.settings,
+                    self.ai_gateway,
+                    AITask.VISION,
+                    external_allowed_for_user=False,
+                )
+                route = policy.primary
+                if (
+                    route is None
+                    or route.provider != ProviderType.OLLAMA
+                    or route.model != "moondream:1.8b"
+                ):
+                    raise ValueError("vision route is not the approved Ollama model")
+                if not prepared_bytes:
+                    prepared_image, prepared_bytes = await asyncio.to_thread(prepare)
+                response = await self.ai_gateway.vision(
+                    route.provider,
+                    VisionRequest(
+                        item_id=value.item_id,
+                        media_type="image/jpeg",
+                        content=prepared_bytes,
+                        model=route.model,
+                        prompt=(
+                            "Describe the visible scene in one concise factual sentence. "
+                            "Return JSON with description, objects (up to 20 short "
+                            "visible object labels), and suggested_tags (up to 10 factual "
+                            "lowercase tags). Do not infer private facts."
+                        ),
+                    ),
+                )
+                parsed = json.loads(response.text)
+                if (
+                    not isinstance(parsed, dict)
+                    or not isinstance(parsed.get("description"), str)
+                    or not isinstance(parsed.get("objects"), list)
+                    or not isinstance(parsed.get("suggested_tags"), list)
+                ):
+                    raise ValueError("invalid vision response")
+                visual_description = (
+                    " ".join(parsed["description"].split())[:4000] or None
+                )
+                objects = list(
+                    dict.fromkeys(
+                        " ".join(value.split())[:100]
+                        for value in parsed["objects"]
+                        if isinstance(value, str) and value.strip()
+                    )
+                )[:20]
+                suggested_tags = list(
+                    dict.fromkeys(
+                        " ".join(value.casefold().split())[:50]
+                        for value in parsed["suggested_tags"]
+                        if isinstance(value, str) and value.strip()
+                    )
+                )[:10]
+                if visual_description is None:
+                    raise ValueError("empty vision description")
+                stage_status["vision"] = "completed"
+                vision_provenance = {
+                    "provider": response.provenance.provider.value,
+                    "model": response.provenance.model,
+                }
+            except (ProviderError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                code = getattr(getattr(exc, "code", None), "value", type(exc).__name__)
+                warnings.append(f"vision:{code}")
+        if stage_status["ocr"] == "failed" and stage_status["vision"] != "completed":
+            raise RuntimeError(
+                "Screenshot OCR failed and no vision result is available"
+            )
+        image_metadata = {
+            "schema_version": 1,
+            "objects": objects,
+            "suggested_tags": suggested_tags,
+            "stages": stage_status,
+            "ocr": {"engine": "tesseract", "status": stage_status["ocr"]},
+            "vision": {"status": stage_status["vision"], **vision_provenance},
+            "warnings": warnings,
+        }
         return ExtractedDocument(
             item_id=value.item_id,
             analysis_version=value.analysis_version,
             extracted_text=extracted or None,
             normalized_text=extracted.casefold() or None,
             language=detect_language(extracted),
-            metadata={"ocr_engine": "tesseract"},
+            visual_description=visual_description,
+            metadata={"ocr_engine": "tesseract", "image_analysis": image_metadata},
         )
 
     async def _link(self, value: ExtractionInput) -> ExtractedDocument:

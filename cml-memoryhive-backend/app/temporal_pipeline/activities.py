@@ -165,7 +165,15 @@ async def extract_item_activity(request: AnalysisWorkflowInput) -> AnalysisStage
     _heartbeat("extracted", request.item_id)
     payload = extracted_document_to_payload(document)
     content_hash = hashlib.sha256(
-        (document.normalized_text or document.extracted_text or "").encode("utf-8")
+        "\n".join(
+            filter(
+                None,
+                [
+                    document.normalized_text or document.extracted_text,
+                    document.visual_description,
+                ],
+            )
+        ).encode("utf-8")
     ).hexdigest()
     data = dict(job.stage_data or {})
     data["extraction"] = payload

@@ -51,6 +51,7 @@ def apply_processing_result(
         "published_at",
         "favicon_url",
         "extracted_text",
+        "visual_description",
         "normalized_text",
         "language",
         "summary",
@@ -68,9 +69,38 @@ def apply_processing_result(
             and (not preserves_user_value or getattr(item, field) is None)
         ):
             setattr(item, field, value)
+    existing_metadata = item.item_metadata or {}
+    result_metadata = dict(result.metadata)
+    current_image = result_metadata.get("image_analysis")
+    previous_image = existing_metadata.get("image_analysis")
+    if isinstance(current_image, dict) and isinstance(previous_image, dict):
+        stages = current_image.get("stages")
+        previous_vision = previous_image.get("vision")
+        current_vision = current_image.get("vision")
+        if (
+            isinstance(stages, dict)
+            and stages.get("vision") != "completed"
+            and isinstance(previous_vision, dict)
+            and previous_vision.get("status") == "completed"
+        ):
+            preserved = dict(current_image)
+            for field in ("objects", "suggested_tags"):
+                if not preserved.get(field) and previous_image.get(field):
+                    preserved[field] = previous_image[field]
+            if isinstance(current_vision, dict):
+                preserved_vision = {
+                    **previous_vision,
+                    **current_vision,
+                    "previous_result_preserved": True,
+                }
+                for field in ("provider", "model"):
+                    if preserved_vision.get(field) is None:
+                        preserved_vision[field] = previous_vision.get(field)
+                preserved["vision"] = preserved_vision
+            result_metadata["image_analysis"] = preserved
     item.item_metadata = {
-        **(item.item_metadata or {}),
-        **result.metadata,
+        **existing_metadata,
+        **result_metadata,
         "analysis": {
             "engine": engine,
             "version": item.analysis_version,
@@ -199,11 +229,25 @@ async def persist_enrichment_record(
         )
     )
     generated_at = completed_at.isoformat()
+    image_analysis = (item.item_metadata or {}).get("image_analysis", {})
+    image_tags = (
+        image_analysis.get("suggested_tags", [])
+        if isinstance(image_analysis, dict)
+        else []
+    )
+    suggested_tags = list(
+        dict.fromkeys(
+            [
+                *(metadata.get("suggested_tags") or []),
+                *(tag for tag in image_tags if isinstance(tag, str)),
+            ]
+        )
+    )[:20]
     values = {
         "summary": metadata.get("summary") or result.summary,
         "detailed_summary": metadata.get("detailed_summary"),
         "topics": list(metadata.get("topics") or []),
-        "suggested_tags": list(metadata.get("suggested_tags") or []),
+        "suggested_tags": suggested_tags,
         "classification": metadata.get("classification"),
         "entities": list(metadata.get("entities") or []),
         "key_phrases": list(metadata.get("key_phrases") or []),
@@ -259,7 +303,9 @@ async def _auto_apply_suggestions(
     session: AsyncSession, item: Item, record: EnrichmentRecord
 ) -> None:
     settings = get_settings()
-    if not settings.ai_suggestions_enabled:
+    # Screenshot tags are image-derived proposals and must always require an
+    # explicit user decision, regardless of the general auto-apply threshold.
+    if not settings.ai_suggestions_enabled or item.type == ItemType.SCREENSHOT:
         return
     threshold = settings.ai_suggestion_auto_apply_threshold
     if threshold <= 0 or record.confidence is None or record.confidence < threshold:

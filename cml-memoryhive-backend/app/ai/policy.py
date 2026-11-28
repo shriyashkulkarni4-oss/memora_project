@@ -145,9 +145,22 @@ def resolve_task_policy(
         return RoutingDecision(
             task, None, external_user_allowed=external_allowed_for_user
         )
-    route_values = [primary_value]
-    if settings.ai_cross_provider_fallback_enabled:
-        route_values.extend(fallback_values)
+
+    # Vision receives image bytes, so it is deliberately stricter than general
+    # AI policy. Only an explicitly configured local/self-hosted Ollama route
+    # is accepted; global external consent and fallback settings cannot relax it.
+    if task == AITask.VISION:
+        provider_name = primary_value.partition(":")[0]
+        if (
+            provider_name != ProviderType.OLLAMA.value
+            or settings.ollama_deployment_type not in {"local", "self_hosted"}
+        ):
+            raise ValueError("vision requires a local or self-hosted Ollama route")
+        route_values = [primary_value]
+    else:
+        route_values = [primary_value]
+        if settings.ai_cross_provider_fallback_enabled:
+            route_values.extend(fallback_values)
     configured_routes = [
         _parse_route(value, settings, gateway, task)
         for value in route_values

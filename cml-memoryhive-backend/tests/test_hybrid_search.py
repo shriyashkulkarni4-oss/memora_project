@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.ai.budgets import DatabaseBudgetGuard
+from app.api.v1.items import _text_match_condition
 from app.ai.contracts import (
     EmbeddingRequest,
     EmbeddingResult,
@@ -210,6 +211,41 @@ async def test_search_remains_keyword_only_when_ai_is_disabled(
     assert response.status_code == 200
     assert [record["id"] for record in response.json()["items"]] == [exact["id"]]
     assert "exact" in response.json()["items"][0]["search_match"]["reasons"]
+
+
+async def test_caption_only_keyword_search_remains_owner_scoped(
+    api_client_with_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _storage, factory = api_client_with_db
+    _owner, headers = await register_and_login(client, "caption-owner@example.com")
+    _other, other_headers = await register_and_login(
+        client, "caption-other@example.com"
+    )
+    own = await capture(client, headers, title="Capture", text="unrelated OCR")
+    foreign = await capture(
+        client, other_headers, title="Capture", text="unrelated OCR"
+    )
+    async with factory() as session:
+        own_item = await session.get(Item, own["id"])
+        foreign_item = await session.get(Item, foreign["id"])
+        assert own_item is not None and foreign_item is not None
+        own_item.visual_description = "blue heron beside the river"
+        foreign_item.visual_description = "orange fox in the forest"
+        await session.commit()
+    from app.api.v1 import items as items_api
+
+    monkeypatch.setattr(
+        items_api, "get_settings", lambda: Settings(database_url="sqlite+aiosqlite://")
+    )
+    response = await client.get(
+        "/api/v1/items", params={"q": "blue heron"}, headers=headers
+    )
+    assert response.status_code == 200
+    assert [record["id"] for record in response.json()["items"]] == [own["id"]]
+    assert any(
+        column is Item.visual_description
+        for column in _text_match_condition("blue heron")[0]
+    )
 
 
 async def test_optional_reranking_is_candidate_bounded_and_cost_recorded(

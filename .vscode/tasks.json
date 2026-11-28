@@ -1,0 +1,49 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Memora: Start App",
+      "type": "shell",
+      "command": "docker compose --env-file .env -f cml-memoryhive-build/runtime/docker-compose.full.yml up -d",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Memora: Stop App",
+      "type": "shell",
+      "command": "docker compose --env-file .env -f cml-memoryhive-build/runtime/docker-compose.full.yml stop",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Memora: View Logs",
+      "type": "shell",
+      "command": "docker compose --env-file .env -f cml-memoryhive-build/runtime/docker-compose.full.yml logs -f",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "Memora: Restart App",
+      "type": "shell",
+      "command": "docker compose --env-file .env -f cml-memoryhive-build/runtime/docker-compose.full.yml restart",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    }
+  ]
+}

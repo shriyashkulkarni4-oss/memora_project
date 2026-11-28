@@ -124,6 +124,7 @@ class ItemResponse(BaseModel):
     published_at: datetime | None
     favicon_url: str | None
     extracted_text: str | None
+    visual_description: str | None = None
     language: str | None
     summary: str | None
     summary_attribution: str | None = None

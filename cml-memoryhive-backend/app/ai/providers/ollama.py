@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 
@@ -27,6 +28,8 @@ from app.ai.gateway import (
     ProviderResponse,
     ProviderType,
     ProviderUsage,
+    VisionRequest,
+    VisionResponse,
 )
 from app.ai.providers.http import HttpProviderAdapter
 from app.ai.providers.openrouter import ENRICHMENT_JSON_SCHEMA
@@ -37,6 +40,7 @@ class OllamaAdapter(HttpProviderAdapter):
     capabilities = frozenset(
         {
             ProviderCapability.ENRICHMENT,
+            ProviderCapability.VISION,
             ProviderCapability.RERANKING,
             ProviderCapability.MODEL_LISTING,
             ProviderCapability.TOKEN_USAGE,
@@ -133,6 +137,75 @@ class OllamaAdapter(HttpProviderAdapter):
         )
         return ProviderResponse(
             enrichment=enrichment,
+            usage=usage,
+            provenance=ProviderProvenance(
+                provider=self.provider_type,
+                model=selected_model,
+                request_id=response.headers.get("x-request-id"),
+                latency_ms=int((time.monotonic() - started) * 1000),
+                configured_model=selected_model,
+                finish_reason=payload.get("done_reason"),
+                routing_policy={"deployment_type": self.deployment_type},
+            ),
+        )
+
+    async def vision(self, request: VisionRequest) -> VisionResponse:
+        selected_model = request.model
+        if not selected_model or selected_model != "moondream:1.8b":
+            raise ProviderError(ProviderErrorCode.INVALID_REQUEST, self.provider_type)
+        started = time.monotonic()
+        response = await self._request(
+            "POST",
+            f"{self.base_url}/api/generate",
+            json={
+                "model": selected_model,
+                "stream": False,
+                "prompt": request.prompt,
+                "images": [base64.b64encode(request.content).decode("ascii")],
+                "format": {
+                    "type": "object",
+                    "properties": {
+                        "description": {"type": "string", "maxLength": 4000},
+                        "objects": {
+                            "type": "array",
+                            "maxItems": 20,
+                            "items": {"type": "string", "maxLength": 100},
+                        },
+                        "suggested_tags": {
+                            "type": "array",
+                            "maxItems": 10,
+                            "items": {"type": "string", "maxLength": 50},
+                        },
+                    },
+                    "required": ["description", "objects", "suggested_tags"],
+                    "additionalProperties": False,
+                },
+                "keep_alive": self.keep_alive,
+                "options": {"temperature": 0, "num_predict": 512},
+            },
+        )
+        try:
+            payload = response.json()
+            text = payload["response"]
+            if not isinstance(text, str) or len(text.encode("utf-8")) > 32_000:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise ProviderError(
+                ProviderErrorCode.MALFORMED_RESPONSE, self.provider_type
+            ) from None
+        input_tokens = payload.get("prompt_eval_count")
+        output_tokens = payload.get("eval_count")
+        usage = ProviderUsage(
+            input_tokens=input_tokens if isinstance(input_tokens, int) else None,
+            output_tokens=output_tokens if isinstance(output_tokens, int) else None,
+            total_tokens=(
+                input_tokens + output_tokens
+                if isinstance(input_tokens, int) and isinstance(output_tokens, int)
+                else None
+            ),
+        )
+        return VisionResponse(
+            text=text,
             usage=usage,
             provenance=ProviderProvenance(
                 provider=self.provider_type,

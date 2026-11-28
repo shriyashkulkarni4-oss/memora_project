@@ -8,6 +8,20 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.ai.gateway import (
+    AIGateway,
+    ProviderCapability,
+    ProviderError,
+    ProviderErrorCode,
+    ProviderHealth,
+    ProviderLimits,
+    ProviderModel,
+    ProviderProvenance,
+    ProviderType,
+    ProviderUsage,
+    VisionRequest,
+    VisionResponse,
+)
 from app.config import Settings
 from app.database import Base
 from app.models import (
@@ -38,6 +52,48 @@ class MemoryStorage:
 
     def get_file_bytes(self, _key: str) -> bytes:
         return self.content
+
+
+class VisionAdapter:
+    provider_type = ProviderType.OLLAMA
+    capabilities = frozenset({ProviderCapability.VISION})
+    limits = ProviderLimits(maximum_attempts=1)
+    deployment_type = "local"
+
+    def __init__(
+        self, *, fail: bool = False, response_text: str | None = None
+    ) -> None:
+        self.fail = fail
+        self.response_text = response_text or (
+            '{"description":"A calendar on a desk","objects":["calendar","desk"],'
+            '"suggested_tags":["planning"]}'
+        )
+        self.request: VisionRequest | None = None
+
+    async def vision(self, request: VisionRequest) -> VisionResponse:
+        self.request = request
+        if self.fail:
+            raise ProviderError(ProviderErrorCode.TIMEOUT, self.provider_type)
+        return VisionResponse(
+            text=self.response_text,
+            usage=ProviderUsage(),
+            provenance=ProviderProvenance(self.provider_type, request.model),
+        )
+
+    async def enrich(self, *_args, **_kwargs):
+        raise AssertionError("not used")
+
+    async def embed(self, *_args, **_kwargs):
+        raise AssertionError("not used")
+
+    async def rerank(self, *_args, **_kwargs):
+        raise AssertionError("not used")
+
+    async def list_models(self) -> tuple[ProviderModel, ...]:
+        return ()
+
+    async def health(self) -> ProviderHealth:
+        return ProviderHealth(True)
 
 
 async def public_resolver(hostname: str) -> list[str]:
@@ -106,6 +162,146 @@ async def test_screenshot_ocr_is_normalized_and_language_detected() -> None:
     assert result.normalized_text == result.extracted_text.casefold()
     assert result.language == "fr"
     assert result.metadata["ocr_engine"] == "tesseract"
+    assert result.visual_description is None
+    assert result.metadata["image_analysis"]["vision"]["status"] == "disabled"
+
+
+async def test_screenshot_applies_exif_orientation_and_bounds_preprocessing() -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    output = BytesIO()
+    image = Image.new("RGB", (2000, 1200), "white")
+    exif = Image.Exif()
+    exif[274] = 6
+    image.save(output, format="JPEG", exif=exif)
+    observed_size: list[tuple[int, int]] = []
+    processor = ContentProcessor(
+        MemoryStorage(output.getvalue()),  # type: ignore[arg-type]
+        ocr=lambda value: observed_size.append(value.size) or "oriented text",
+    )
+    await processor.extract(
+        ProcessingInput("item-orientation", ItemType.SCREENSHOT, None, ["image.jpg"])
+    )
+
+    assert observed_size == [(960, 1600)]
+
+
+async def test_local_vision_separates_ocr_and_suggests_tags(
+) -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (10, 10), "white").save(output, format="PNG")
+    settings = Settings(
+        database_url="sqlite+aiosqlite://",
+        ollama_base_url="http://ollama:11434",
+        ai_vision_route="ollama:moondream:1.8b",
+        ai_cross_provider_fallback_enabled=True,
+        ai_vision_fallback_routes=["openrouter:cloud-model"],
+    )
+    adapter = VisionAdapter()
+    processor = ContentProcessor(
+        MemoryStorage(output.getvalue()),  # type: ignore[arg-type]
+        settings=settings,
+        ai_gateway=AIGateway([adapter]),
+        ocr=lambda _image: "Printed OCR only",
+    )
+    result = await processor.process(
+        ProcessingInput("item-vision", ItemType.SCREENSHOT, None, ["image.png"])
+    )
+
+    assert adapter.request is not None
+    assert adapter.request.model == "moondream:1.8b"
+    assert adapter.request.media_type == "image/jpeg"
+    assert result.extracted_text == "Printed OCR only"
+    assert result.visual_description == "A calendar on a desk"
+    assert result.metadata["image_analysis"]["objects"] == ["calendar", "desk"]
+    assert result.metadata["enrichment"]["suggested_tags"] == ["planning"]
+    assert result.enrichment_errors == ()
+
+
+async def test_malformed_vision_response_degrades_without_losing_ocr() -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (10, 10), "white").save(output, format="PNG")
+    processor = ContentProcessor(
+        MemoryStorage(output.getvalue()),  # type: ignore[arg-type]
+        settings=Settings(
+            database_url="sqlite+aiosqlite://",
+            ollama_base_url="http://ollama:11434",
+            ai_vision_route="ollama:moondream:1.8b",
+        ),
+        ai_gateway=AIGateway(
+            [VisionAdapter(response_text="not valid JSON")]
+        ),
+        ocr=lambda _image: "OCR remains available",
+    )
+    result = await processor.process(
+        ProcessingInput("item-malformed", ItemType.SCREENSHOT, None, ["image.png"])
+    )
+
+    assert result.extracted_text == "OCR remains available"
+    assert result.visual_description is None
+    assert result.enrichment_errors == ("image_vision_failed",)
+
+
+async def test_vision_success_preserves_description_when_ocr_fails() -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (10, 10), "white").save(output, format="PNG")
+
+    def failing_ocr(_image: Image.Image) -> str:
+        raise RuntimeError("Tesseract unavailable")
+
+    processor = ContentProcessor(
+        MemoryStorage(output.getvalue()),  # type: ignore[arg-type]
+        settings=Settings(
+            database_url="sqlite+aiosqlite://",
+            ollama_base_url="http://ollama:11434",
+            ai_vision_route="ollama:moondream:1.8b",
+        ),
+        ai_gateway=AIGateway([VisionAdapter()]),
+        ocr=failing_ocr,
+    )
+    result = await processor.process(
+        ProcessingInput("item-vision-only", ItemType.SCREENSHOT, None, ["image.png"])
+    )
+
+    assert result.extracted_text is None
+    assert result.visual_description == "A calendar on a desk"
+    assert result.enrichment_errors == ("image_ocr_failed",)
+
+
+async def test_vision_failure_preserves_ocr_and_marks_analysis_degraded() -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (10, 10), "white").save(output, format="PNG")
+    adapter = VisionAdapter(fail=True)
+    processor = ContentProcessor(
+        MemoryStorage(output.getvalue()),  # type: ignore[arg-type]
+        settings=Settings(
+            database_url="sqlite+aiosqlite://",
+            ollama_base_url="http://ollama:11434",
+            ai_vision_route="ollama:moondream:1.8b",
+        ),
+        ai_gateway=AIGateway([adapter]),
+        ocr=lambda _image: "OCR survives provider timeout",
+    )
+    result = await processor.process(
+        ProcessingInput("item-partial", ItemType.SCREENSHOT, None, ["image.png"])
+    )
+
+    assert result.extracted_text == "OCR survives provider timeout"
+    assert result.visual_description is None
+    assert result.enrichment_errors == ("image_vision_failed",)
 
 
 class SuccessfulProcessor:

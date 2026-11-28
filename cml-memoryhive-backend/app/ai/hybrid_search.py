@@ -63,6 +63,7 @@ def lexical_signals(item, query: str) -> SearchSignals:
     for text in (
         item.raw_text,
         item.extracted_text,
+        item.visual_description,
         item.summary,
         item.description,
         item.notes,

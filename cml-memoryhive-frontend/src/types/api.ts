@@ -75,6 +75,7 @@ export interface Item {
   published_at: string | null;
   favicon_url: string | null;
   extracted_text: string | null;
+  visual_description?: string | null;
   language: string | null;
   summary: string | null;
   summary_attribution?: string;

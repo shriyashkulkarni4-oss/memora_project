@@ -100,6 +100,7 @@ class ExtractedDocument:
     language: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     contract_version: int = ANALYSIS_CONTRACT_VERSION
+    visual_description: str | None = None
 
     def __post_init__(self) -> None:
         if not self.item_id:
@@ -108,6 +109,11 @@ class ExtractedDocument:
             raise ValueError("analysis_version must be positive")
         if self.contract_version != ANALYSIS_CONTRACT_VERSION:
             raise ValueError("unsupported analysis contract version")
+        object.__setattr__(
+            self,
+            "visual_description",
+            _clean_optional(self.visual_description, maximum=4_000),
+        )
 
 
 @dataclass(frozen=True)
@@ -235,6 +241,7 @@ class AnalysisResult:
     enrichment_succeeded: bool = False
     enrichment_errors: tuple[str, ...] | list[str] = ()
     contract_version: int = ANALYSIS_CONTRACT_VERSION
+    visual_description: str | None = None
 
     def __post_init__(self) -> None:
         if self.contract_version != ANALYSIS_CONTRACT_VERSION:
@@ -249,13 +256,30 @@ class AnalysisResult:
         *,
         fallback_summary: str | None,
     ) -> AnalysisResult:
+        image_analysis = document.metadata.get("image_analysis", {})
+        image_tags = (
+            image_analysis.get("suggested_tags", [])
+            if isinstance(image_analysis, dict)
+            else []
+        )
+        combined_tags = list(
+            dict.fromkeys(
+                [
+                    *enrichment.suggested_tags,
+                    *(tag for tag in image_tags if isinstance(tag, str)),
+                ]
+            )
+        )[:20]
         enrichment_metadata = {
             "schema_version": enrichment.schema_version,
             "summary": enrichment.summary,
             "summary_source": "model" if enrichment.summary else "deterministic",
             "detailed_summary": enrichment.detailed_summary,
             "topics": list(enrichment.topics),
-            "suggested_tags": list(enrichment.suggested_tags),
+            "suggested_tags": combined_tags,
+            "image_suggested_tags": (
+                list(image_tags) if isinstance(image_tags, list) else []
+            ),
             "classification": enrichment.classification,
             "entities": list(enrichment.entities),
             "key_phrases": list(enrichment.key_phrases),
@@ -279,6 +303,7 @@ class AnalysisResult:
             normalized_text=document.normalized_text,
             language=document.language,
             summary=enrichment.summary or fallback_summary,
+            visual_description=document.visual_description,
             metadata={
                 **document.metadata,
                 "enrichment": enrichment_metadata,
@@ -286,7 +311,16 @@ class AnalysisResult:
             },
             enrichment_attempted=enrichment.attempted,
             enrichment_succeeded=enrichment.succeeded,
-            enrichment_errors=enrichment.errors,
+            enrichment_errors=tuple(enrichment.errors) + tuple(
+                f"image_{stage}_failed"
+                for stage, status in (
+                    image_analysis.get("stages", {}).items()
+                    if isinstance(image_analysis, dict)
+                    and isinstance(image_analysis.get("stages"), dict)
+                    else ()
+                )
+                if status == "failed"
+            ),
         )
 
 
@@ -311,6 +345,14 @@ def chunk_document(
     if overlap < 0 or overlap >= maximum_characters:
         raise ValueError("overlap must be smaller than maximum_characters")
     text = document.extracted_text or ""
+    if document.visual_description:
+        if text:
+            text = (
+                f"OCR:\n{text}\n\nVisual description:\n"
+                f"{document.visual_description}"
+            )
+        else:
+            text = f"Visual description:\n{document.visual_description}"
     if not text:
         return ()
     chunks: list[ContentChunk] = []

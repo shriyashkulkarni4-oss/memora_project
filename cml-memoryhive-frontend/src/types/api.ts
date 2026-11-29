@@ -225,6 +225,131 @@ export interface AdminDashboard {
   analysis_failed: number;
 }
 
+export interface AdminDependencyHealth {
+  name: string;
+  status: 'healthy' | 'degraded' | 'unavailable' | 'disabled';
+  latency_ms: number | null;
+  detail: string | null;
+}
+
+export interface AdminWorkerStatus {
+  component: string;
+  alive: boolean;
+  last_heartbeat_at: string | null;
+  age_seconds: number | null;
+  detail: string | null;
+}
+
+export interface AdminSystemHealth {
+  overall_status: 'healthy' | 'degraded' | 'unhealthy';
+  checked_at: string;
+  queue_depth: number;
+  oldest_pending_age_seconds: number | null;
+  worker_alert: string | null;
+  workers: AdminWorkerStatus[];
+  dependencies: AdminDependencyHealth[];
+  ollama_models: string[];
+}
+
+export interface AIProviderPresetOption {
+  preset: string;
+  label: string;
+  provider: 'ollama' | 'openai_compatible' | 'openrouter' | 'huggingface';
+  default_base_url: string;
+  default_model: string;
+  available_models: string[];
+  plan_name: string;
+  requires_api_key: boolean;
+  external: boolean;
+}
+
+export interface AdminAIBudgetLimits {
+  daily_token_budget: number;
+  monthly_token_budget: number;
+  daily_cost_budget_usd: number;
+  monthly_cost_budget_usd: number;
+  per_user_daily_token_quota: number;
+}
+
+export interface AdminAIUsageSummary {
+  today_tokens: number;
+  today_input_tokens: number;
+  today_output_tokens: number;
+  today_cost_usd: number;
+  today_requests: number;
+  month_tokens: number;
+  month_input_tokens: number;
+  month_output_tokens: number;
+  month_cost_usd: number;
+  month_requests: number;
+  remaining_daily_tokens: number | null;
+  remaining_monthly_tokens: number | null;
+  remaining_daily_cost_usd: number | null;
+  remaining_monthly_cost_usd: number | null;
+}
+
+export interface AdminUserTokenUsage {
+  user_id: string;
+  email: string;
+  name: string | null;
+  role: User['role'];
+  is_active: boolean;
+  daily_token_limit: number | null;
+  effective_daily_limit: number;
+  today_tokens: number;
+  remaining_today_tokens: number | null;
+  month_tokens: number;
+  month_cost_usd: number;
+  today_requests: number;
+}
+
+export interface AdminAIRunRecord {
+  id: string;
+  item_id: string | null;
+  task: string;
+  provider: string;
+  requested_model: string | null;
+  resolved_model: string | null;
+  status: string;
+  started_at: string;
+  latency_ms: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  error_code: string | null;
+}
+
+export interface AdminAIBudgets {
+  active_preset: string;
+  provider: string;
+  model: string | null;
+  base_url: string | null;
+  plan_name: string | null;
+  api_key_configured: boolean;
+  external_content_allowed: boolean;
+  presets: AIProviderPresetOption[];
+  budgets: AdminAIBudgetLimits;
+  usage: AdminAIUsageSummary;
+  users: AdminUserTokenUsage[];
+  recent_runs: AdminAIRunRecord[];
+}
+
+export interface AdminAIRuntimeUpdate {
+  active_preset: string;
+  provider: 'ollama' | 'openai_compatible' | 'openrouter' | 'huggingface';
+  model: string;
+  base_url?: string | null;
+  api_key?: string | null;
+  plan_name?: string | null;
+  external_content_allowed: boolean;
+  daily_token_budget: number;
+  monthly_token_budget: number;
+  daily_cost_budget_usd: number;
+  monthly_cost_budget_usd: number;
+  per_user_daily_token_quota: number;
+}
+
 export interface AdminUser extends User {
   item_count: number;
   asset_count: number;

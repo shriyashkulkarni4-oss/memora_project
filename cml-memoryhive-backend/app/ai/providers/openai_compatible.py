@@ -237,7 +237,12 @@ class OpenAICompatibleAdapter(HttpProviderAdapter):
         payload = self._json_object(response)
         content, finish_reason = self._content(payload)
         try:
-            generated = json.loads(content)
+            cleaned = content.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else cleaned[3:]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3].strip()
+            generated = json.loads(cleaned)
             enrichment = EnrichmentResult(
                 summary=generated.get("summary"),
                 detailed_summary=generated.get("detailed_summary"),

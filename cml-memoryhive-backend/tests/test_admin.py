@@ -448,3 +448,112 @@ async def test_admin_can_run_configured_backup_command(
     assert status_response.status_code == 200
     assert status_response.json()["latest"]["path"].endswith("20260906T000000Z")
     get_settings.cache_clear()
+
+
+async def test_admin_system_health_reports_worker_and_dependencies(
+    api_client_with_db: tuple[
+        AsyncClient, FakeStorage, async_sessionmaker[AsyncSession]
+    ],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TEMPORAL_ENABLED", "false")
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    get_settings.cache_clear()
+    client, _storage, _session_factory = api_client_with_db
+    _admin, admin_headers = await register_and_login(client, "health-admin@example.com")
+    _user, user_headers = await register_and_login(client, "health-user@example.com")
+
+    forbidden = await client.get("/api/v1/admin/system/health", headers=user_headers)
+    assert forbidden.status_code == 403
+
+    captured = await client.post(
+        "/api/v1/items",
+        json={
+            "type": "text",
+            "title": "Pending item",
+            "raw_text": "hello world",
+        },
+        headers=user_headers,
+    )
+    assert captured.status_code == 201
+
+    response = await client.get("/api/v1/admin/system/health", headers=admin_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["queue_depth"] >= 1
+    assert body["workers"][0]["component"] == "database_worker"
+    assert isinstance(body["workers"][0]["alive"], bool)
+    dep_map = {dep["name"]: dep["status"] for dep in body["dependencies"]}
+    assert {"postgresql", "redis", "minio", "ollama", "temporal"}.issubset(dep_map)
+    if not body["workers"][0]["alive"] and dep_map["temporal"] == "disabled":
+        assert body["worker_alert"] is not None
+
+
+async def test_admin_ai_budgets_runtime_switch_and_user_quota(
+    api_client_with_db: tuple[
+        AsyncClient, FakeStorage, async_sessionmaker[AsyncSession]
+    ],
+) -> None:
+    client, _storage, session_factory = api_client_with_db
+    _admin, admin_headers = await register_and_login(client, "budget-admin@example.com")
+    user, user_headers = await register_and_login(client, "budget-user@example.com")
+
+    forbidden = await client.get("/api/v1/admin/ai/budgets", headers=user_headers)
+    assert forbidden.status_code == 403
+
+    initial = await client.get("/api/v1/admin/ai/budgets", headers=admin_headers)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["provider"] == "ollama"
+
+    switched = await client.put(
+        "/api/v1/admin/ai/runtime",
+        json={
+            "active_preset": "gemini",
+            "provider": "openai_compatible",
+            "model": "gemini-2.0-flash",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "test-gemini-secret-key",
+            "plan_name": "Google Gemini API",
+            "external_content_allowed": True,
+            "daily_token_budget": 100000,
+            "monthly_token_budget": 1000000,
+            "daily_cost_budget_usd": 5.0,
+            "monthly_cost_budget_usd": 50.0,
+            "per_user_daily_token_quota": 5000,
+        },
+        headers=admin_headers,
+    )
+    assert switched.status_code == 200, switched.text
+    switched_body = switched.json()
+    assert switched_body["active_preset"] == "gemini"
+    assert switched_body["provider"] == "openai_compatible"
+    assert switched_body["model"] == "gemini-2.0-flash"
+    assert switched_body["api_key_configured"] is True
+    assert "test-gemini-secret-key" not in switched.text
+    assert switched_body["usage"]["remaining_daily_tokens"] == 100000
+
+    quota_resp = await client.patch(
+        f"/api/v1/admin/users/{user['id']}/token-limit",
+        json={"daily_token_limit": 250},
+        headers=admin_headers,
+    )
+    assert quota_resp.status_code == 200, quota_resp.text
+    assert quota_resp.json()["daily_token_limit"] == 250
+    assert quota_resp.json()["effective_daily_limit"] == 250
+    assert quota_resp.json()["remaining_today_tokens"] == 250
+
+    from app.ai.budgets import DatabaseBudgetGuard
+    from app.ai.gateway import ProviderError, ProviderErrorCode, ProviderType
+
+    guard = DatabaseBudgetGuard(session_factory, get_settings())
+    with pytest.raises(ProviderError) as exc_info:
+        await guard.reserve(
+            operation_key="test-over-quota",
+            user_id=user["id"],
+            item_id=None,
+            task="enrichment",
+            provider=ProviderType.OPENAI_COMPATIBLE,
+            model="gemini-2.0-flash",
+            estimated_tokens=300,
+        )
+    assert exc_info.value.code == ProviderErrorCode.BUDGET_EXCEEDED

@@ -3,10 +3,12 @@ import {
   Archive,
   BarChart3,
   Clock,
+  Coins,
   Database,
   HardDrive,
   PlayCircle,
   RefreshCw,
+  Server,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -19,9 +21,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { adminApi } from '../services/api';
 import { useLibraryStore } from '../store/libraryStore';
-import type { AdminAIProviderHealth, AdminAnalysisOperations, AdminAnalysisRunSummary, AdminBackupRunResult, AdminBackupStatus, AdminDashboard, AdminProcessingJob, AdminUser } from '../types/api';
+import type { AdminAIBudgets, AdminAIProviderHealth, AdminAIRuntimeUpdate, AdminAnalysisOperations, AdminAnalysisRunSummary, AdminBackupRunResult, AdminBackupStatus, AdminDashboard, AdminProcessingJob, AdminSystemHealth, AdminUser } from '../types/api';
+import AICostBudgetsPanel from './AICostBudgetsPanel';
 import AnalysisOperationsPanel from './AnalysisOperationsPanel';
 import ConfirmDialog from './ConfirmDialog';
+
+type AdminTab = 'overview' | 'analysis' | 'ai-budgets' | 'processing' | 'backups' | 'users';
 
 type AdminAction =
   | { kind: 'enable' | 'disable' | 'delete'; user: AdminUser }
@@ -50,9 +55,13 @@ export default function AdminPage() {
   const [processingJobs, setProcessingJobs] = useState<AdminProcessingJob[]>([]);
   const [analysisOperations, setAnalysisOperations] = useState<AdminAnalysisOperations | null>(null);
   const [providerHealth, setProviderHealth] = useState<AdminAIProviderHealth[]>([]);
+  const [systemHealth, setSystemHealth] = useState<AdminSystemHealth | null>(null);
+  const [aiBudgets, setAiBudgets] = useState<AdminAIBudgets | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
   const [analysisUnavailable, setAnalysisUnavailable] = useState('');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [busy, setBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [processingBusy, setProcessingBusy] = useState(false);
@@ -165,9 +174,11 @@ export default function AdminPage() {
       setUsers(userPage.users);
       setBackup(backupStatus);
       setProcessingJobs(processingPage.jobs);
-      const [operationsResult, healthResult] = await Promise.allSettled([
+      const [operationsResult, healthResult, systemHealthResult, aiBudgetsResult] = await Promise.allSettled([
         adminApi.analysisOperations(),
         adminApi.providerHealth(),
+        adminApi.systemHealth(),
+        adminApi.aiBudgets(),
       ]);
       if (operationsResult.status === 'fulfilled') {
         setAnalysisOperations(operationsResult.value);
@@ -177,6 +188,8 @@ export default function AdminPage() {
         setAnalysisUnavailable('Analysis operations API is unavailable. Core administration remains usable.');
       }
       setProviderHealth(healthResult.status === 'fulfilled' ? healthResult.value : []);
+      setSystemHealth(systemHealthResult.status === 'fulfilled' ? systemHealthResult.value : null);
+      setAiBudgets(aiBudgetsResult.status === 'fulfilled' ? aiBudgetsResult.value : null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load admin data');
     } finally {
@@ -188,6 +201,38 @@ export default function AdminPage() {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  const recheckHealth = async () => {
+    if (demoMode) return;
+    setHealthBusy(true);
+    try {
+      setSystemHealth(await adminApi.systemHealth());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to check system health');
+    } finally {
+      setHealthBusy(false);
+    }
+  };
+
+  const saveAiRuntime = async (payload: AdminAIRuntimeUpdate) => {
+    if (demoMode) return;
+    setError('');
+    const updated = await adminApi.updateAiRuntime(payload);
+    setAiBudgets(updated);
+    const [healthResult, opsResult] = await Promise.allSettled([
+      adminApi.providerHealth(),
+      adminApi.analysisOperations(),
+    ]);
+    if (healthResult.status === 'fulfilled') setProviderHealth(healthResult.value);
+    if (opsResult.status === 'fulfilled') setAnalysisOperations(opsResult.value);
+  };
+
+  const saveUserTokenLimit = async (userId: string, limit: number | null) => {
+    if (demoMode) return;
+    setError('');
+    await adminApi.updateUserTokenLimit(userId, limit);
+    setAiBudgets(await adminApi.aiBudgets());
+  };
 
   const confirmAction = async () => {
     if (!action) return;
@@ -313,40 +358,154 @@ export default function AdminPage() {
         <section className="empty-state" aria-label="Loading admin dashboard"><span className="brand-loader" /></section>
       ) : dashboard && (
         <>
-          <section className="admin-metrics" aria-label="Admin metrics">
-            <div><Users size={18} /><span>Users</span><strong>{dashboard.users_total}</strong></div>
-            <div><ShieldCheck size={18} /><span>Admins</span><strong>{dashboard.admin_users}</strong></div>
-            <div><Database size={18} /><span>Items</span><strong>{dashboard.items_total}</strong></div>
-            <div><HardDrive size={18} /><span>Storage</span><strong>{formatBytes(dashboard.storage_bytes)}</strong></div>
-          </section>
+          <nav className="admin-tabs" role="tablist" aria-label="Admin sections">
+            {([
+              { id: 'overview', label: 'Overview', icon: BarChart3 },
+              { id: 'analysis', label: 'Analysis & AI', icon: ShieldCheck },
+              { id: 'ai-budgets', label: 'AI Cost & Budgets', icon: Coins },
+              { id: 'processing', label: 'Processing Queue', icon: RefreshCw, count: processingJobs.length },
+              { id: 'backups', label: 'Backups', icon: Archive },
+              { id: 'users', label: 'Users', icon: Users, count: users.length },
+            ] as const).map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  id={`admin-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`admin-panel-${tab.id}`}
+                  className={selected ? 'admin-tab active' : 'admin-tab'}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <Icon size={16} />
+                  <span>{tab.label}</span>
+                  {'count' in tab && typeof tab.count === 'number' && (
+                    <span className="admin-tab-badge">{tab.count}</span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-          <section className="admin-panel" aria-labelledby="admin-health-heading">
-            <div className="section-heading">
-              <div><BarChart3 size={19} /><h2 id="admin-health-heading">Operational Snapshot</h2></div>
-              <span>{dashboard.processing_failed} failed jobs, {dashboard.analysis_failed} failed analyses</span>
-            </div>
-            <div className="admin-bars">
-              {chartRows.map((row) => (
-                <div key={row.label} className="admin-bar-row">
-                  <span>{row.label}</span>
-                  <i><b style={{ width: `${Math.min((row.value / row.max) * 100, 100)}%` }} /></i>
-                  <strong>{row.value}</strong>
+          {activeTab === 'overview' && (
+            <div id="admin-panel-overview" role="tabpanel" aria-labelledby="admin-tab-overview">
+              <section className="admin-metrics" aria-label="Admin metrics">
+                <div><Users size={18} /><span>Users</span><strong>{dashboard.users_total}</strong></div>
+                <div><ShieldCheck size={18} /><span>Admins</span><strong>{dashboard.admin_users}</strong></div>
+                <div><Database size={18} /><span>Items</span><strong>{dashboard.items_total}</strong></div>
+                <div><HardDrive size={18} /><span>Storage</span><strong>{formatBytes(dashboard.storage_bytes)}</strong></div>
+              </section>
+
+              <section className="admin-panel" aria-labelledby="admin-health-heading">
+                <div className="section-heading">
+                  <div><BarChart3 size={19} /><h2 id="admin-health-heading">Operational Snapshot</h2></div>
+                  <span>{dashboard.processing_failed} failed jobs, {dashboard.analysis_failed} failed analyses</span>
                 </div>
-              ))}
+                <div className="admin-bars">
+                  {chartRows.map((row) => (
+                    <div key={row.label} className="admin-bar-row">
+                      <span>{row.label}</span>
+                      <i><b style={{ width: `${Math.min((row.value / row.max) * 100, 100)}%` }} /></i>
+                      <strong>{row.value}</strong>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {systemHealth && (
+                <section className="admin-panel" aria-labelledby="admin-infra-heading">
+                  <div className="section-heading">
+                    <div><Server size={19} /><h2 id="admin-infra-heading">Worker &amp; Infrastructure Health</h2></div>
+                    <div className="admin-operations-links">
+                      <span className={`status-badge ${systemHealth.overall_status === 'healthy' ? 'active' : systemHealth.overall_status === 'degraded' ? 'warning' : 'disabled'}`}>
+                        {systemHealth.overall_status}
+                      </span>
+                      <button className="button secondary" type="button" disabled={healthBusy} onClick={() => void recheckHealth()}>
+                        <RefreshCw size={14} />
+                        {healthBusy ? 'Checking' : 'Re-check'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {systemHealth.worker_alert && (
+                    <div className="admin-infra-alert" role="alert">
+                      <AlertTriangle size={16} />
+                      <span>{systemHealth.worker_alert}</span>
+                    </div>
+                  )}
+
+                  <div className="admin-infra-grid">
+                    {systemHealth.workers.map((worker) => (
+                      <div key={worker.component} className="admin-infra-card">
+                        <div className="admin-infra-card-head">
+                          <strong>{worker.component.replace('_', ' ')}</strong>
+                          <span className={`status-badge ${worker.alive ? 'active' : 'disabled'}`}>
+                            {worker.alive ? 'Alive' : 'Offline'}
+                          </span>
+                        </div>
+                        <small>{worker.detail || 'No status'}</small>
+                      </div>
+                    ))}
+                    {systemHealth.dependencies.map((dep) => (
+                      <div key={dep.name} className="admin-infra-card">
+                        <div className="admin-infra-card-head">
+                          <strong>{dep.name}</strong>
+                          <span className={`status-badge ${dep.status === 'healthy' ? 'active' : dep.status === 'disabled' ? 'warning' : 'disabled'}`}>
+                            {dep.status}
+                          </span>
+                        </div>
+                        <small>
+                          {dep.latency_ms !== null ? `${dep.latency_ms} ms · ` : ''}
+                          {dep.detail || 'No detail'}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+
+                  {systemHealth.ollama_models.length > 0 && (
+                    <div className="admin-ollama-models">
+                      <span>Ollama models:</span>
+                      {systemHealth.ollama_models.map((model) => (
+                        <span key={model} className="admin-model-pill">{model}</span>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
-          </section>
+          )}
 
-          <AnalysisOperationsPanel
-            operations={analysisOperations}
-            providerHealth={providerHealth}
-            unavailableMessage={analysisUnavailable}
-            busy={processingBusy}
-            onRetry={(run) => setAnalysisConfirm({ action: 'retry', run })}
-            onCancel={(run) => setAnalysisConfirm({ action: 'cancel', run })}
-            onReanalyze={(run) => setAnalysisConfirm({ action: 'reanalyze', run })}
-          />
+          {activeTab === 'analysis' && (
+            <div id="admin-panel-analysis" role="tabpanel" aria-labelledby="admin-tab-analysis">
+              <AnalysisOperationsPanel
+                operations={analysisOperations}
+                providerHealth={providerHealth}
+                unavailableMessage={analysisUnavailable}
+                busy={processingBusy}
+                onRetry={(run) => setAnalysisConfirm({ action: 'retry', run })}
+                onCancel={(run) => setAnalysisConfirm({ action: 'cancel', run })}
+                onReanalyze={(run) => setAnalysisConfirm({ action: 'reanalyze', run })}
+              />
+            </div>
+          )}
 
-          <section className="admin-panel" aria-labelledby="admin-backup-heading">
+          {activeTab === 'ai-budgets' && (
+            <div id="admin-panel-ai-budgets" role="tabpanel" aria-labelledby="admin-tab-ai-budgets">
+              <AICostBudgetsPanel
+                data={aiBudgets}
+                unavailableMessage={error || 'AI budget and runtime controls are unavailable.'}
+                onSaveRuntime={saveAiRuntime}
+                onSaveUserLimit={saveUserTokenLimit}
+              />
+            </div>
+          )}
+
+          {activeTab === 'backups' && (
+            <div id="admin-panel-backups" role="tabpanel" aria-labelledby="admin-tab-backups">
+              <section className="admin-panel" aria-labelledby="admin-backup-heading">
             <div className="section-heading">
               <div><Archive size={19} /><h2 id="admin-backup-heading">Backups</h2></div>
               <span>{backup?.configured ? 'Runnable' : 'Configure command'}</span>
@@ -393,9 +552,13 @@ export default function AdminPage() {
                 ))}
               </div>
             ) : null}
-          </section>
+              </section>
+            </div>
+          )}
 
-          <section className="admin-panel" aria-labelledby="admin-processing-heading">
+          {activeTab === 'processing' && (
+            <div id="admin-panel-processing" role="tabpanel" aria-labelledby="admin-tab-processing">
+              <section className="admin-panel" aria-labelledby="admin-processing-heading">
             <div className="section-heading">
               <div><RefreshCw size={19} /><h2 id="admin-processing-heading">Processing Queue</h2></div>
               <span>{processingJobs.length} recent jobs</span>
@@ -432,9 +595,13 @@ export default function AdminPage() {
             ) : (
               <div className="admin-empty">No active or failed processing jobs.</div>
             )}
-          </section>
+              </section>
+            </div>
+          )}
 
-          <section className="admin-panel" aria-labelledby="admin-users-heading">
+          {activeTab === 'users' && (
+            <div id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
+              <section className="admin-panel" aria-labelledby="admin-users-heading">
             <div className="section-heading">
               <div><UserCog size={19} /><h2 id="admin-users-heading">Users</h2></div>
               <span>{users.length}</span>
@@ -488,7 +655,9 @@ export default function AdminPage() {
                 );
               })}
             </div>
-          </section>
+              </section>
+            </div>
+          )}
         </>
       )}
 

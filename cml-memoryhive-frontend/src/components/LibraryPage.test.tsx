@@ -11,9 +11,9 @@ import CaptureDialog from './CaptureDialog';
 import ItemCard from './ItemCard';
 import LibraryPage from './LibraryPage';
 
-function renderLibrary() {
+function renderLibrary(initialEntries: string[] = ['/']) {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <main>
         <LibraryPage />
       </main>
@@ -26,6 +26,7 @@ beforeEach(() => {
   useLibraryStore.setState({
     items: fixtureItems,
     searchResults: null,
+    isSearching: false,
     categories: fixtureCategories,
     tags: fixtureTags,
     query: '',
@@ -109,6 +110,51 @@ describe('library experience', () => {
 
     expect(screen.getByLabelText('Why this result matched').textContent).toContain('semantic, source');
     expect(screen.getByText(/resumes from its last persisted event/)).toBeTruthy();
+  });
+
+  it('preserves backend semantic matches without literal query substring and orders by relevance', () => {
+    useLibraryStore.setState({
+      query: 'motivational quote about discipline',
+      searchResults: [
+        {
+          ...fixtureItems[1],
+          search_match: {
+            score: 0.41,
+            reasons: ['semantic'],
+            snippet: 'Lower ranked semantic match',
+            semantic_score: 0.68,
+          },
+        },
+        {
+          ...fixtureItems[0],
+          search_match: {
+            score: 0.89,
+            reasons: ['semantic'],
+            snippet: 'Top semantic match without exact words',
+            semantic_score: 0.86,
+          },
+        },
+      ],
+    });
+
+    renderLibrary(['/?q=motivational+quote+about+discipline']);
+    const cards = screen.getAllByRole('article');
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]).getByRole('link', { name: fixtureItems[0].title ?? '' })).toBeTruthy();
+    expect(within(cards[1]).getByRole('link', { name: fixtureItems[1].title ?? '' })).toBeTruthy();
+  });
+
+  it('shows searching indicator instead of empty state while backend search is in flight and keeps typed query', async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+
+    const searchInput = screen.getByRole('searchbox', { name: 'Search library' }) as HTMLInputElement;
+    await user.type(searchInput, 'motivation');
+    expect(searchInput.value).toBe('motivation');
+
+    useLibraryStore.setState({ isSearching: true });
+    await waitFor(() => expect(screen.getByText('Searching your memories…')).toBeTruthy());
+    expect(screen.queryByText('No matching items')).toBeNull();
   });
 
   it('confirms favorite changes from item cards', async () => {

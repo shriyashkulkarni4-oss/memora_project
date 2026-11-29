@@ -66,6 +66,8 @@ async def request_item_analysis(
 ) -> AnalysisDispatchDecision:
     """Persist item state and exactly one dispatch intent for its version."""
     now = requested_at or datetime.now(timezone.utc)
+    if item.analysis_version is None:
+        item.analysis_version = 1
     if increment_version:
         item.analysis_version += 1
 

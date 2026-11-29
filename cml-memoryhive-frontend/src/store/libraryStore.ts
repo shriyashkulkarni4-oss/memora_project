@@ -17,6 +17,7 @@ interface LibraryState {
   viewMode: ViewMode;
   captureOpen: boolean;
   isLoading: boolean;
+  isSearching: boolean;
   initialized: boolean;
   error: string | null;
   notice: string | null;
@@ -40,11 +41,19 @@ interface LibraryState {
   deleteTag: (id: string) => Promise<void>;
 }
 
-async function withPreviews(items: Item[]) {
+async function withPreviews(items: Item[], existing: Item[] = []) {
   if (demoMode) return items;
+  const previewByAssetId = new Map<string, string>();
+  for (const item of existing) {
+    const assetId = item.assets[0]?.id;
+    const preview = item.metadata?.preview_url;
+    if (assetId && typeof preview === 'string') previewByAssetId.set(assetId, preview);
+  }
   return Promise.all(items.map(async (item) => {
     const asset = item.assets[0];
     if (!asset) return item;
+    const cached = previewByAssetId.get(asset.id);
+    if (cached) return { ...item, metadata: { ...item.metadata, preview_url: cached } };
     try {
       const blob = await itemsApi.assetBlob(asset.id);
       return { ...item, metadata: { ...item.metadata, preview_url: URL.createObjectURL(blob) } };
@@ -86,7 +95,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   categories: demoMode ? fixtureCategories : [],
   tags: demoMode ? fixtureTags : [],
   query: '', typeFilter: 'all', viewMode: 'grid', captureOpen: false,
-  isLoading: false, initialized: demoMode, error: null, notice: null, uploadProgress: null,
+  isLoading: false, isSearching: false, initialized: demoMode, error: null, notice: null, uploadProgress: null,
   initialize: async (force = false) => {
     if (demoMode || (get().initialized && !force)) return;
     set({ isLoading: true, error: null });
@@ -96,32 +105,34 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         categoriesApi.list(), tagsApi.list(),
       ]);
       set({
-        items: await withPreviews([...active.items, ...archived.items]),
+        items: await withPreviews([...active.items, ...archived.items], get().items),
         categories, tags, initialized: true, isLoading: false,
       });
     } catch (error) {
       set({ error: message(error), isLoading: false });
     }
   },
-  clear: () => set({ items: [], searchResults: null, categories: [], tags: [], initialized: false, error: null, notice: null }),
+  clear: () => set({ items: [], searchResults: null, isSearching: false, categories: [], tags: [], initialized: false, error: null, notice: null }),
   dismissMessage: () => set({ error: null, notice: null }),
   setQuery: (query) => set({ query }),
   search: async (query) => {
     const value = query.trim();
     if (demoMode || !value) {
-      set({ searchResults: null });
+      set({ searchResults: null, isSearching: false });
       return;
     }
+    set({ isSearching: true });
     try {
       const [active, archived] = await Promise.all([
         itemsApi.list({ q: value, limit: 100 }),
         itemsApi.list({ q: value, limit: 100, is_archived: true }),
       ]);
       if (get().query.trim() === value) {
-        set({ searchResults: await withPreviews([...active.items, ...archived.items]), error: null });
+        const cached = [...get().items, ...(get().searchResults ?? [])];
+        set({ searchResults: await withPreviews([...active.items, ...archived.items], cached), isSearching: false, error: null });
       }
     } catch (error) {
-      if (get().query.trim() === value) set({ error: message(error) });
+      if (get().query.trim() === value) set({ isSearching: false, error: message(error) });
     }
   },
   setTypeFilter: (typeFilter) => set({ typeFilter }),

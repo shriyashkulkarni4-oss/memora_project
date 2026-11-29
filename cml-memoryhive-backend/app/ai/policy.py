@@ -78,6 +78,7 @@ def _default_model(
 ) -> str | None:
     if task == AITask.EMBEDDINGS:
         return {
+            ProviderType.LOCAL: settings.local_embedding_model,
             ProviderType.OLLAMA: settings.ollama_embedding_model,
             ProviderType.OPENROUTER: settings.openrouter_embedding_model,
             ProviderType.HUGGINGFACE: settings.huggingface_embedding_model,
@@ -85,6 +86,7 @@ def _default_model(
             ProviderType.OPENAI_COMPATIBLE: settings.openai_compatible_embedding_model,
         }[provider]
     return {
+        ProviderType.LOCAL: None,
         ProviderType.OLLAMA: settings.ollama_model,
         ProviderType.OPENROUTER: settings.openrouter_model,
         ProviderType.HUGGINGFACE: settings.huggingface_chat_model,
@@ -94,6 +96,8 @@ def _default_model(
 
 
 def _is_external(settings: Settings, provider: ProviderType) -> bool:
+    if provider == ProviderType.LOCAL:
+        return False
     if provider in {ProviderType.OPENROUTER, ProviderType.HUGGINGFACE}:
         return True
     if provider == ProviderType.OLLAMA:
@@ -105,6 +109,7 @@ def _is_external(settings: Settings, provider: ProviderType) -> bool:
 
 def _provider_enabled(settings: Settings, provider: ProviderType) -> bool:
     return {
+        ProviderType.LOCAL: settings.local_embeddings_enabled,
         ProviderType.OLLAMA: settings.ollama_enabled,
         ProviderType.N8N: settings.n8n_enabled,
         ProviderType.OPENROUTER: settings.openrouter_enabled,

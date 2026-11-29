@@ -1,5 +1,6 @@
 """Memoryhive FastAPI Application Entry Point."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.ai.providers.local_embeddings import LocalEmbeddingAdapter
 from app.api.v1.router import api_router
 from app.config import get_settings
 from app.core.errors import install_error_handlers
@@ -31,6 +33,23 @@ logger = logging.getLogger("memoryhive.lifecycle")
 async def lifespan(app: FastAPI):
     """Application lifespan events."""
     logger.info("application starting")
+    if (
+        settings.local_embeddings_enabled
+        and settings.ai_embeddings_enabled
+        and (settings.ai_embeddings_route or "").startswith("local")
+    ):
+        try:
+            await asyncio.to_thread(
+                LocalEmbeddingAdapter(
+                    default_model=settings.local_embedding_model,
+                    cache_dir=settings.local_embedding_cache_dir,
+                ).warmup
+            )
+            logger.info(
+                "local embedding model warmed up: %s", settings.local_embedding_model
+            )
+        except Exception:
+            logger.warning("local embedding model warmup failed", exc_info=True)
     yield
     logger.info("application stopped")
 

@@ -14,6 +14,8 @@ from app.ai.audit import AIRunRecorder
 from app.ai.budgets import DatabaseBudgetGuard
 from app.ai.contracts import (
     AnalysisResult,
+    ExtractedDocument,
+    build_item_context_text,
     chunk_document,
     enrichment_result_from_payload,
     enrichment_result_to_payload,
@@ -65,7 +67,7 @@ async def _load_item_and_job(
     async with async_session_maker() as session:
         item = await session.scalar(
             select(Item)
-            .options(selectinload(Item.assets))
+            .options(selectinload(Item.assets), selectinload(Item.tags))
             .where(Item.id == request.item_id, Item.deleted_at.is_(None))
         )
         job = await session.get(ProcessingJob, request.job_id)
@@ -233,7 +235,36 @@ async def embed_item_activity(request: AnalysisWorkflowInput) -> AnalysisStageOu
         raise ApplicationError("Extraction checkpoint is missing", non_retryable=True)
 
     await _update_stage(request, "embedding")
-    document = extracted_document_from_payload(extraction)
+    extracted_doc = extracted_document_from_payload(extraction)
+    enrichment_payload = data.get("enrichment")
+    enrichment_summary = (
+        enrichment_payload.get("summary")
+        if isinstance(enrichment_payload, dict)
+        and isinstance(enrichment_payload.get("summary"), str)
+        else None
+    )
+    context_text = build_item_context_text(
+        title=item.title or extracted_doc.title,
+        description=item.description or extracted_doc.description,
+        notes=item.notes,
+        summary=enrichment_summary or item.summary,
+        tags=[tag.name for tag in item.tags],
+    )
+    document = ExtractedDocument(
+        item_id=extracted_doc.item_id,
+        analysis_version=extracted_doc.analysis_version,
+        title=extracted_doc.title,
+        description=extracted_doc.description,
+        author=extracted_doc.author,
+        published_at=extracted_doc.published_at,
+        favicon_url=extracted_doc.favicon_url,
+        extracted_text=extracted_doc.extracted_text,
+        normalized_text=extracted_doc.normalized_text,
+        language=extracted_doc.language,
+        metadata=extracted_doc.metadata,
+        visual_description=extracted_doc.visual_description,
+        context_text=context_text,
+    )
     settings = get_settings()
     chunks = chunk_document(
         document,
@@ -257,6 +288,12 @@ async def embed_item_activity(request: AnalysisWorkflowInput) -> AnalysisStageOu
         data["embedded_chunks"] = embedding_outcome.embedded
         data["reused_chunks"] = embedding_outcome.reused
     except ProviderError as exc:
+        logger.warning(
+            "Embedding stage degraded: item_id=%s provider=%s code=%s",
+            item.id,
+            exc.provider.value,
+            exc.code.value,
+        )
         data["embedding_status"] = f"degraded:{exc.code.value}"
     data["chunks"] = [
         {

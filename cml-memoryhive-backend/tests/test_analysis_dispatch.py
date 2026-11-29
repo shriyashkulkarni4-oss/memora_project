@@ -408,3 +408,43 @@ async def test_configured_ai_failure_is_recorded_as_degraded() -> None:
     assert item.analysis_error == "ollama_unavailable"
     assert item.processing_status == ProcessingStatus.READY
     assert item.item_metadata and item.item_metadata["analysis"]["degraded"] is True
+
+
+async def test_temporal_dispatch_with_autoflush_disabled_sets_analysis_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'autoflush.db'}")
+    factory = async_sessionmaker(
+        engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    temporal_settings = Settings(
+        database_url="sqlite+aiosqlite://",
+        temporal_enabled=True,
+        temporal_task_queue="test-analysis",
+    )
+    async with factory() as session:
+        user = User(email="autoflush@example.com", hashed_password="hash")
+        session.add(user)
+        await session.commit()
+        item = Item(
+            id="autoflush-item-1",
+            user_id=user.id,
+            type=ItemType.SCREENSHOT,
+            processing_status=ProcessingStatus.PENDING,
+        )
+        session.add(item)
+        decision = await request_item_analysis(
+            session, item, reason="capture", settings=temporal_settings
+        )
+        await session.commit()
+        assert decision.job.analysis_version == 1
+
+    monkeypatch.setattr(scheduler, "async_session_maker", factory)
+    monkeypatch.setattr(scheduler, "get_settings", lambda: temporal_settings)
+    client = FakeTemporalClient()
+    started = await scheduler.start_pending_workflows(client, 10)  # type: ignore[arg-type]
+    assert started == 1
+    assert client.started[0][1] == "memoryhive-analysis-autoflush-item-1-v1"
+    await engine.dispose()

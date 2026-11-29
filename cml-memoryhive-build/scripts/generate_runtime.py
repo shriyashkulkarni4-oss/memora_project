@@ -194,6 +194,17 @@ def backend_environment(*, temporal: bool) -> dict[str, str]:
         "OLLAMA_EMBEDDING_MODEL": "${OLLAMA_EMBEDDING_MODEL:-}",
         "OLLAMA_KEEP_ALIVE": "${OLLAMA_KEEP_ALIVE:-5m}",
         "OLLAMA_DEPLOYMENT_TYPE": "${OLLAMA_DEPLOYMENT_TYPE:-local}",
+        "GEMINI_ENABLED": "${GEMINI_ENABLED:-false}",
+        "GEMINI_API_KEY": "${GEMINI_API_KEY:-}",
+        "GEMINI_BASE_URL": "${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}",
+        "GEMINI_MODEL": "${GEMINI_MODEL:-gemini-3.6-flash}",
+        "GEMINI_VISION_MODEL": "${GEMINI_VISION_MODEL:-}",
+        "GEMINI_EMBEDDING_MODEL": "${GEMINI_EMBEDDING_MODEL:-}",
+        "GEMINI_OCR_ENABLED": "${GEMINI_OCR_ENABLED:-true}",
+        "GEMINI_MAX_TOKENS": "${GEMINI_MAX_TOKENS:-4096}",
+        "GEMINI_TEMPERATURE": "${GEMINI_TEMPERATURE:-0.1}",
+        "GEMINI_TIMEOUT_SECONDS": "${GEMINI_TIMEOUT_SECONDS:-60}",
+        "GEMINI_MAX_PAYLOAD_BYTES": "${GEMINI_MAX_PAYLOAD_BYTES:-20971520}",
         "OPENROUTER_ENABLED": "${OPENROUTER_ENABLED:-false}",
         "OPENROUTER_API_KEY": "${OPENROUTER_API_KEY:-}",
         "OPENROUTER_BASE_URL": "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}",
@@ -337,7 +348,7 @@ def build_service(
         ),
         None,
     )
-    temporal_enabled = key.startswith("cml-memoryhive-temporal-")
+    temporal_enabled = key.startswith("cml-memoryhive-temporal-") or "temporal" in active
     backend_env = backend_environment(temporal=temporal_enabled)
     source = f"../../{descriptor.get('source', '')}"
     if key == "db":
@@ -391,15 +402,26 @@ def build_service(
             "healthcheck": {
                 "test": [
                     "CMD",
-                    "curl",
-                    "--fail",
-                    "--silent",
-                    "http://localhost:9000/minio/health/ready",
+                    "bash",
+                    "-c",
+                    'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /minio/health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n" >&3 && IFS= read -r status <&3 && case "$$status" in *200*) exit 0;; *) exit 1;; esac',
                 ],
                 "interval": "10s",
                 "timeout": "5s",
                 "retries": 10,
             },
+            "restart": "unless-stopped",
+        }
+    if key == "adminer":
+        return {
+            "container_name": container_name(key),
+            "image": descriptor["image"],
+            "environment": {
+                "ADMINER_DEFAULT_SERVER": "db",
+                "ADMINER_DESIGN": "pepa-linha",
+            },
+            "ports": published_ports(descriptor),
+            "depends_on": depends_on(active, descriptor["depends_on"]),
             "restart": "unless-stopped",
         }
     if key == "temporal-db":
@@ -609,16 +631,12 @@ def render_profile(registry: dict[str, Any], profile: str) -> dict[str, Any]:
                 "target": backend_image["runtime_target"],
             },
             "command": [
-                "uv",
-                "run",
-                "--frozen",
-                "--no-sync",
-                "alembic",
-                "upgrade",
-                "head",
+                "sh",
+                "-c",
+                "uv run --frozen --no-sync alembic upgrade head && uv run --frozen --no-sync python -c \"from app.services.storage import StorageService; StorageService().ensure_bucket_exists()\"",
             ],
             "environment": backend_environment(temporal=False),
-            "depends_on": depends_on(active, ["db"]),
+            "depends_on": depends_on(active, ["db", "minio"]),
             "volumes": [f"{backend_source}:/app"],
             "restart": "no",
         }

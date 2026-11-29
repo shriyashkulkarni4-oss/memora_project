@@ -82,11 +82,49 @@ from app.services.memory_graph import (
 )
 from app.services.storage import StorageService, get_storage_service
 from app.services.urls import normalize_url
+from app.temporal_pipeline.scheduler import dispatch_temporal_analysis
 from app.temporal_pipeline.workflows import AnalyzeItemWorkflow
 
 router = APIRouter()
 settings = get_settings()
 Storage = Annotated[StorageService, Depends(get_storage_service)]
+
+
+def _temporal_dispatch_payload(item: Item, job: ProcessingJob) -> dict[str, object]:
+    if not item.id or not job.id:
+        raise RuntimeError(
+            "Item and processing job IDs must be populated before dispatch"
+        )
+    return {
+        "job_id": job.id,
+        "item_id": item.id,
+        "analysis_version": item.analysis_version or job.analysis_version or 1,
+        "item_type": ItemType(item.type).value,
+        "user_id": item.user_id,
+        "ai_provider": job.ai_provider,
+        "ai_model": job.ai_model,
+        "correlation_id": job.correlation_id,
+    }
+
+
+async def _dispatch_temporal_if_enabled(
+    payload: dict[str, object],
+    *,
+    sync: bool = False,
+) -> None:
+    if not settings.temporal_enabled:
+        return
+    await dispatch_temporal_analysis(
+        job_id=str(payload["job_id"]),
+        item_id=str(payload["item_id"]),
+        analysis_version=int(payload["analysis_version"]),
+        item_type=str(payload["item_type"]),
+        user_id=str(payload["user_id"]),
+        ai_provider=(str(payload["ai_provider"]) if payload["ai_provider"] else None),
+        ai_model=(str(payload["ai_model"]) if payload["ai_model"] else None),
+        correlation_id=str(payload["correlation_id"]),
+        wait_for_completion=sync,
+    )
 
 ERROR_RESPONSES = {
     400: {"model": ErrorResponse, "description": "Invalid request"},
@@ -442,6 +480,7 @@ async def _load_item(db: DbSession, user_id: str, item_id: str) -> Item:
     result = await db.execute(
         select(Item)
         .options(selectinload(Item.tags), selectinload(Item.assets))
+        .execution_options(populate_existing=True)
         .where(Item.id == item_id, Item.user_id == user_id, Item.deleted_at.is_(None))
     )
     item = result.scalar_one_or_none()
@@ -671,7 +710,10 @@ async def grounded_recall(
     responses=ERROR_RESPONSES,
 )
 async def create_item(
-    data: ItemCreate, current_user: CurrentUser, db: DbSession
+    data: ItemCreate,
+    current_user: CurrentUser,
+    db: DbSession,
+    sync: bool = Query(default=False),
 ) -> ItemResponse:
     item_id = str(data.id or uuid.uuid4())
     if await db.scalar(select(Item.id).where(Item.id == item_id)):
@@ -706,7 +748,9 @@ async def create_item(
         category_id=category_id,
         item_metadata=data.metadata,
         analysis_status=AnalysisStatus.PENDING,
+        analysis_version=1,
         analysis_requested_at=created_at,
+        revision=1,
         processing_status=(
             ProcessingStatus.READY
             if data.type == ItemType.TEXT
@@ -717,11 +761,18 @@ async def create_item(
     )
     item.tags = await _resolve_tags(db, current_user.id, data.tags)
     db.add(item)
-    await request_item_analysis(
+    dispatch = await request_item_analysis(
         db, item, reason="capture", settings=settings, requested_at=created_at
     )
+    await db.flush()
+    dispatch_payload = _temporal_dispatch_payload(item, dispatch.job)
     await db.commit()
-    return _response(await _load_item(db, current_user.id, item.id))
+    await _dispatch_temporal_if_enabled(dispatch_payload, sync=sync)
+    return _response(
+        await _load_item(
+            db, str(dispatch_payload["user_id"]), str(dispatch_payload["item_id"])
+        )
+    )
 
 
 @router.get("/stats", response_model=ItemStats, responses=ERROR_RESPONSES)
@@ -964,6 +1015,7 @@ async def create_screenshot_item(
     source: str | None = Form(default="screenshot"),
     category_id: str | None = Form(default=None),
     tags: str | None = Form(default=None),
+    sync: bool = Query(default=False),
 ) -> ItemResponse:
     try:
         item_id = str(uuid.UUID(id)) if id else str(uuid.uuid4())
@@ -991,12 +1043,18 @@ async def create_screenshot_item(
     tag_names = [
         part.strip().lower() for part in (tags or "").split(",") if part.strip()
     ]
-    uploaded = storage.upload_bytes(
-        content,
-        content_type=detected_type,
-        original_filename=file.filename,
-        user_id=current_user.id,
-    )
+    try:
+        uploaded = storage.upload_bytes(
+            content,
+            content_type=detected_type,
+            original_filename=file.filename,
+            user_id=current_user.id,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Object storage upload failed. Verify MinIO is running.",
+        ) from exc
     now = datetime.now(timezone.utc)
     item = Item(
         id=item_id,
@@ -1009,7 +1067,9 @@ async def create_screenshot_item(
         category_id=owned_category,
         processing_status=ProcessingStatus.PENDING,
         analysis_status=AnalysisStatus.PENDING,
+        analysis_version=1,
         analysis_requested_at=now,
+        revision=1,
         created_at=now,
         updated_at=now,
     )
@@ -1019,8 +1079,8 @@ async def create_screenshot_item(
             id=str(uuid.uuid4()),
             user_id=current_user.id,
             object_key=uploaded["file_key"],
-            original_filename=file.filename,
-            mime_type=detected_type,
+            original_filename=file.filename[:255] if file.filename else None,
+            mime_type=detected_type[:100],
             size_bytes=len(content),
             sha256=hashlib.sha256(content).hexdigest(),
             width=width,
@@ -1028,15 +1088,22 @@ async def create_screenshot_item(
         )
     )
     db.add(item)
-    await request_item_analysis(
+    dispatch = await request_item_analysis(
         db, item, reason="capture", settings=settings, requested_at=now
     )
     try:
+        await db.flush()
+        dispatch_payload = _temporal_dispatch_payload(item, dispatch.job)
         await db.commit()
     except Exception:
         storage.delete_file(uploaded["file_key"])
         raise
-    return _response(await _load_item(db, current_user.id, item.id))
+    await _dispatch_temporal_if_enabled(dispatch_payload, sync=sync)
+    return _response(
+        await _load_item(
+            db, str(dispatch_payload["user_id"]), str(dispatch_payload["item_id"])
+        )
+    )
 
 
 @router.post(
@@ -1057,6 +1124,7 @@ async def create_document_item(
     source: str | None = Form(default="document"),
     category_id: str | None = Form(default=None),
     tags: str | None = Form(default=None),
+    sync: bool = Query(default=False),
 ) -> ItemResponse:
     try:
         item_id = str(uuid.UUID(id)) if id else str(uuid.uuid4())
@@ -1089,14 +1157,21 @@ async def create_document_item(
     tag_names = [
         part.strip().lower() for part in (tags or "").split(",") if part.strip()
     ]
-    uploaded = storage.upload_bytes(
-        content,
-        content_type=detected_type,
-        original_filename=file.filename,
-        user_id=current_user.id,
-    )
+    try:
+        uploaded = storage.upload_bytes(
+            content,
+            content_type=detected_type,
+            original_filename=file.filename,
+            folder="documents",
+            user_id=current_user.id,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Object storage upload failed. Verify MinIO is running.",
+        ) from exc
     now = datetime.now(timezone.utc)
-    item_title = title.strip() if title and title.strip() else filename
+    item_title = title.strip()[:500] if title and title.strip() else filename[:500]
     item = Item(
         id=item_id,
         user_id=current_user.id,
@@ -1108,7 +1183,9 @@ async def create_document_item(
         category_id=owned_category,
         processing_status=ProcessingStatus.PENDING,
         analysis_status=AnalysisStatus.PENDING,
+        analysis_version=1,
         analysis_requested_at=now,
+        revision=1,
         created_at=now,
         updated_at=now,
     )
@@ -1118,22 +1195,29 @@ async def create_document_item(
             id=str(uuid.uuid4()),
             user_id=current_user.id,
             object_key=uploaded["file_key"],
-            original_filename=file.filename,
-            mime_type=detected_type,
+            original_filename=file.filename[:255] if file.filename else None,
+            mime_type=detected_type[:100],
             size_bytes=len(content),
             sha256=hashlib.sha256(content).hexdigest(),
         )
     )
     db.add(item)
-    await request_item_analysis(
+    dispatch = await request_item_analysis(
         db, item, reason="capture", settings=settings, requested_at=now
     )
     try:
+        await db.flush()
+        dispatch_payload = _temporal_dispatch_payload(item, dispatch.job)
         await db.commit()
     except Exception:
         storage.delete_file(uploaded["file_key"])
         raise
-    return _response(await _load_item(db, current_user.id, item.id))
+    await _dispatch_temporal_if_enabled(dispatch_payload, sync=sync)
+    return _response(
+        await _load_item(
+            db, str(dispatch_payload["user_id"]), str(dispatch_payload["item_id"])
+        )
+    )
 
 
 @router.get("/{item_id}", response_model=ItemResponse, responses=ERROR_RESPONSES)
@@ -1275,14 +1359,21 @@ async def get_processing_state(
     responses=ERROR_RESPONSES,
 )
 async def retry_item_processing(
-    item_id: str, current_user: CurrentUser, db: DbSession
+    item_id: str,
+    current_user: CurrentUser,
+    db: DbSession,
+    sync: bool = Query(default=False),
 ) -> ProcessingStateResponse:
     item = await _load_item(db, current_user.id, item_id)
     try:
-        await retry_item_analysis(db, item, settings=settings)
+        job = await retry_item_analysis(db, item, settings=settings)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await db.flush()
+    dispatch_payload = _temporal_dispatch_payload(item, job)
     await db.commit()
+    await _dispatch_temporal_if_enabled(dispatch_payload, sync=sync)
+    item = await _load_item(db, str(dispatch_payload["user_id"]), item_id)
     return ProcessingStateResponse(
         item_id=item.id,
         status=item.processing_status,

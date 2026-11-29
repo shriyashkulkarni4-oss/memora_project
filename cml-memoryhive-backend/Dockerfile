@@ -1,6 +1,6 @@
 FROM python:3.14-slim AS base
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.13 /uv /uvx /bin/
+RUN python -m pip install --no-cache-dir uv
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

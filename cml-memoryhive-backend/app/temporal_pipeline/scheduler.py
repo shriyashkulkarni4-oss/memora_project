@@ -180,6 +180,81 @@ async def run_once(limit: int) -> int:
     return started
 
 
+async def dispatch_temporal_analysis(
+    *,
+    job_id: str,
+    item_id: str,
+    analysis_version: int,
+    item_type: str,
+    user_id: str,
+    ai_provider: str | None,
+    ai_model: str | None,
+    correlation_id: str,
+    wait_for_completion: bool = False,
+    wait_timeout_seconds: float = 60.0,
+) -> bool:
+    """Immediately start the Temporal AnalyzeItemWorkflow for a newly created job.
+
+    Returns True if the workflow was started (or already existed). When
+    ``wait_for_completion`` is True, awaits the workflow result up to
+    ``wait_timeout_seconds`` so callers can receive the extracted output
+    synchronously. Falls back gracefully to the background scheduler if
+    Temporal is temporarily unreachable.
+    """
+    settings = get_settings()
+    if not settings.temporal_enabled:
+        return False
+
+    tenant_key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
+    temporal_workflow_id = workflow_id(item_id, analysis_version)
+    request = AnalysisWorkflowInput(
+        job_id=job_id,
+        item_id=item_id,
+        analysis_version=analysis_version,
+        item_type=item_type,
+        tenant_key=tenant_key,
+        provider=ai_provider or "deterministic",
+        model=ai_model or "none",
+        correlation_id=correlation_id,
+        search_attributes_enabled=settings.temporal_custom_search_attributes_enabled,
+    )
+    try:
+        client = await Client.connect(
+            settings.temporal_address,
+            namespace=settings.temporal_namespace,
+        )
+        try:
+            handle = await client.start_workflow(
+                AnalyzeItemWorkflow.run,
+                request,
+                id=temporal_workflow_id,
+                task_queue=settings.temporal_task_queue,
+                static_summary=f"Analyze Memoryhive {item_type} item",
+                static_details=(
+                    f"analysis_version={analysis_version}; tenant={tenant_key}"
+                ),
+            )
+        except Exception as exc:
+            if exc.__class__.__name__ != "WorkflowAlreadyStartedError":
+                raise
+            handle = client.get_workflow_handle(temporal_workflow_id)
+        await mark_workflow_scheduled(job_id, temporal_workflow_id)
+        if wait_for_completion:
+            await asyncio.wait_for(handle.result(), timeout=wait_timeout_seconds)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Immediate Temporal workflow dispatch failed; scheduler will retry: %s",
+            exc,
+            extra={
+                "correlation_id": correlation_id,
+                "job_id": job_id,
+                "workflow_id": temporal_workflow_id,
+            },
+        )
+        return False
+
+
 async def run_forever(limit: int) -> None:
     settings = get_settings()
     stop = asyncio.Event()

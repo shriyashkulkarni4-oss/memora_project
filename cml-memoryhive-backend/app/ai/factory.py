@@ -4,6 +4,7 @@ import httpx
 
 from app.ai.gateway import AIGateway, ProviderLimits
 from app.ai.providers import (
+    GeminiAdapter,
     HuggingFaceAdapter,
     N8nAdapter,
     OllamaAdapter,
@@ -27,6 +28,31 @@ def build_ai_gateway(
         )
 
     adapters = []
+    if settings.gemini_enabled and settings.gemini_api_key:
+        gemini_limits = ProviderLimits(
+            concurrency=settings.ai_provider_concurrency,
+            timeout_seconds=settings.gemini_timeout_seconds,
+            maximum_payload_bytes=max(
+                settings.ai_provider_max_payload_bytes,
+                settings.gemini_max_payload_bytes,
+            ),
+            maximum_attempts=settings.ai_provider_max_attempts,
+            circuit_failure_threshold=settings.ai_circuit_failure_threshold,
+            circuit_reset_seconds=settings.ai_circuit_reset_seconds,
+        )
+        adapters.append(
+            GeminiAdapter(
+                api_key=settings.gemini_api_key.get_secret_value(),
+                base_url=settings.gemini_base_url,
+                default_model=settings.gemini_model,
+                vision_model=settings.gemini_vision_model,
+                embedding_model=settings.gemini_embedding_model,
+                maximum_tokens=settings.gemini_max_tokens,
+                temperature=settings.gemini_temperature,
+                client=client,
+                limits=gemini_limits,
+            )
+        )
     if settings.openai_compatible_enabled:
         if (
             not settings.openai_compatible_base_url

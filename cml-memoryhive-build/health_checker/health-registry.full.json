@@ -47,6 +47,19 @@
         "name": "minio"
       }
     },
+    "adminer": {
+      "key": "adminer",
+      "kind": "infra",
+      "host": "127.0.0.1",
+      "port": 8089,
+      "host_port_env": "ADMINER_PORT",
+      "health": {
+        "type": "http",
+        "path": "/"
+      },
+      "container": "cml-memoryhive-adminer",
+      "kubernetes": null
+    },
     "cml-memoryhive-backend": {
       "key": "cml-memoryhive-backend",
       "kind": "service",

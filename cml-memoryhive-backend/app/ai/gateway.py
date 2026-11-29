@@ -21,6 +21,7 @@ from app.ai.contracts import (
 
 class ProviderType(str, Enum):
     OLLAMA = "ollama"
+    GEMINI = "gemini"
     OPENROUTER = "openrouter"
     HUGGINGFACE = "huggingface"
     N8N = "n8n"
@@ -276,12 +277,14 @@ class AIGateway:
         self, provider: ProviderType, request: VisionRequest
     ) -> VisionResponse:
         adapter = self.require_capability(provider, ProviderCapability.VISION)
-        if provider != ProviderType.OLLAMA or getattr(
+        if provider == ProviderType.OLLAMA and getattr(
             adapter, "deployment_type", None
         ) not in {"local", "self_hosted"}:
             raise ProviderError(ProviderErrorCode.INVALID_REQUEST, provider)
-        # Ollama expands image bytes to base64 in the HTTP body; account for
-        # that expansion and the bounded prompt before dispatch.
+        if provider not in {ProviderType.OLLAMA, ProviderType.GEMINI}:
+            raise ProviderError(ProviderErrorCode.INVALID_REQUEST, provider)
+        # Vision requests may expand bytes to base64 in the HTTP body; account
+        # for that expansion and the bounded prompt before dispatch.
         payload_size = (
             (len(request.content) * 4 + 2) // 3
             + len(request.prompt.encode("utf-8"))

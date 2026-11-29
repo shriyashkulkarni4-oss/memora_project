@@ -28,9 +28,9 @@
   "profiles": {
     "infra": ["db", "redis", "minio"],
     "app-only": ["cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-frontend"],
-    "full": ["db", "redis", "minio", "cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-frontend"],
-    "temporal": ["db", "redis", "minio", "temporal-db", "temporal", "temporal-ui", "cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-temporal-worker", "cml-memoryhive-temporal-scheduler", "cml-memoryhive-frontend"],
-    "observability": ["db", "redis", "minio", "temporal-db", "temporal", "temporal-ui", "cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-temporal-worker", "cml-memoryhive-temporal-scheduler", "cml-memoryhive-frontend", "prometheus", "alertmanager", "grafana"]
+    "full": ["db", "redis", "minio", "adminer", "cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-frontend"],
+    "temporal": ["db", "redis", "minio", "adminer", "temporal-db", "temporal", "temporal-ui", "cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-temporal-worker", "cml-memoryhive-temporal-scheduler", "cml-memoryhive-frontend"],
+    "observability": ["db", "redis", "minio", "adminer", "temporal-db", "temporal", "temporal-ui", "cml-memoryhive-backend", "cml-memoryhive-worker", "cml-memoryhive-temporal-worker", "cml-memoryhive-temporal-scheduler", "cml-memoryhive-frontend", "prometheus", "alertmanager", "grafana"]
   },
   "services": [
     {
@@ -73,6 +73,16 @@
       "kubernetes": {"kind": "statefulset", "name": "minio"},
       "health": {"type": "http", "path": "/minio/health/ready"},
       "depends_on": []
+    },
+    {
+      "key": "adminer",
+      "kind": "infra",
+      "port": 8080,
+      "host_port_env": "ADMINER_PORT",
+      "host_port": 8089,
+      "image": "adminer:4.8.1",
+      "health": {"type": "http", "path": "/"},
+      "depends_on": ["db"]
     },
     {
       "key": "temporal-db",

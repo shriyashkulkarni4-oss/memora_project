@@ -78,13 +78,17 @@ def _default_model(
 ) -> str | None:
     if task == AITask.EMBEDDINGS:
         return {
+            ProviderType.GEMINI: settings.gemini_embedding_model,
             ProviderType.OLLAMA: settings.ollama_embedding_model,
             ProviderType.OPENROUTER: settings.openrouter_embedding_model,
             ProviderType.HUGGINGFACE: settings.huggingface_embedding_model,
             ProviderType.N8N: None,
             ProviderType.OPENAI_COMPATIBLE: settings.openai_compatible_embedding_model,
         }[provider]
+    if task == AITask.VISION and provider == ProviderType.GEMINI:
+        return settings.gemini_vision_model or settings.gemini_model
     return {
+        ProviderType.GEMINI: settings.gemini_model,
         ProviderType.OLLAMA: settings.ollama_model,
         ProviderType.OPENROUTER: settings.openrouter_model,
         ProviderType.HUGGINGFACE: settings.huggingface_chat_model,
@@ -94,6 +98,8 @@ def _default_model(
 
 
 def _is_external(settings: Settings, provider: ProviderType) -> bool:
+    if provider == ProviderType.GEMINI:
+        return False
     if provider in {ProviderType.OPENROUTER, ProviderType.HUGGINGFACE}:
         return True
     if provider == ProviderType.OLLAMA:
@@ -105,6 +111,7 @@ def _is_external(settings: Settings, provider: ProviderType) -> bool:
 
 def _provider_enabled(settings: Settings, provider: ProviderType) -> bool:
     return {
+        ProviderType.GEMINI: settings.gemini_enabled,
         ProviderType.OLLAMA: settings.ollama_enabled,
         ProviderType.N8N: settings.n8n_enabled,
         ProviderType.OPENROUTER: settings.openrouter_enabled,
@@ -141,6 +148,18 @@ def resolve_task_policy(
     external_allowed_for_user: bool = True,
 ) -> RoutingDecision:
     primary_value, fallback_values = _route_fields(settings, task)
+    if (
+        not primary_value
+        and settings.gemini_enabled
+        and settings.gemini_api_key
+        and task in {AITask.ENRICHMENT, AITask.SUMMARIZATION, AITask.VISION, AITask.RECALL}
+    ):
+        model_name = (
+            settings.gemini_vision_model or settings.gemini_model
+            if task == AITask.VISION
+            else settings.gemini_model
+        )
+        primary_value = f"{ProviderType.GEMINI.value}:{model_name}"
     if not primary_value:
         return RoutingDecision(
             task, None, external_user_allowed=external_allowed_for_user
@@ -151,12 +170,17 @@ def resolve_task_policy(
     # is accepted; global external consent and fallback settings cannot relax it.
     if task == AITask.VISION:
         provider_name = primary_value.partition(":")[0]
-        if (
-            provider_name != ProviderType.OLLAMA.value
-            or settings.ollama_deployment_type not in {"local", "self_hosted"}
+        if provider_name == ProviderType.GEMINI.value:
+            route_values = [primary_value]
+        elif (
+            provider_name == ProviderType.OLLAMA.value
+            and settings.ollama_deployment_type in {"local", "self_hosted"}
         ):
-            raise ValueError("vision requires a local or self-hosted Ollama route")
-        route_values = [primary_value]
+            route_values = [primary_value]
+        else:
+            raise ValueError(
+                "vision requires a configured Gemini or local/self-hosted Ollama route"
+            )
     else:
         route_values = [primary_value]
         if settings.ai_cross_provider_fallback_enabled:

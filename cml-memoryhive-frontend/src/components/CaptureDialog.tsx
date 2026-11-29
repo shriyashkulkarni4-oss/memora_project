@@ -149,7 +149,7 @@ export default function CaptureDialog() {
         <form ref={formRef} className="capture-form" onSubmit={submit}>
           {error && <div className="form-error" role="alert"><AlertCircle size={17} />{error}</div>}
           {uploadProgress !== null && (
-            <div className="upload-progress" role="progressbar" aria-label="Screenshot upload" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress}>
+            <div className="upload-progress" role="progressbar" aria-label={type === 'document' ? 'Document upload' : 'Screenshot upload'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress}>
               <span style={{ width: `${uploadProgress}%` }} />
               <small>{uploadProgress}% uploaded</small>
             </div>

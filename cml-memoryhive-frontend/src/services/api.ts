@@ -171,7 +171,11 @@ function upload<T>(endpoint: string, form: FormData, onProgress?: (percent: numb
       try {
         body = xhr.responseText ? JSON.parse(xhr.responseText) as UploadBody : null;
       } catch {
-        reject(new ApiClientError('Upload returned an invalid response', xhr.status));
+        const snippet = xhr.responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+        reject(new ApiClientError(
+          snippet ? `Upload failed (${xhr.status}): ${snippet}` : `Upload returned an invalid response (${xhr.status})`,
+          xhr.status,
+        ));
         return;
       }
       if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body);

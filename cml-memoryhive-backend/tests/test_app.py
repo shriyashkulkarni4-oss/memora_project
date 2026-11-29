@@ -1,12 +1,13 @@
 """Baseline tests for application startup and API wiring."""
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.config import Settings
 from app.main import app
-from app.services.storage import get_storage_service
+from app.services.storage import StorageService, get_storage_service
 
 
 def test_health_check() -> None:
@@ -113,3 +114,28 @@ def test_auth_me_requires_bearer_token() -> None:
 
 def test_app_import_does_not_initialize_storage() -> None:
     assert get_storage_service.cache_info().currsize == 0
+
+
+def test_storage_service_creates_missing_bucket_on_ensure() -> None:
+    class StubS3Client:
+        def __init__(self) -> None:
+            self.created_buckets: list[str] = []
+
+        def head_bucket(self, Bucket: str) -> None:
+            raise ClientError(
+                {"Error": {"Code": "404", "Message": "Not Found"}},
+                "HeadBucket",
+            )
+
+        def create_bucket(self, Bucket: str) -> None:
+            self.created_buckets.append(Bucket)
+
+    stub = StubS3Client()
+    service = StorageService(
+        settings=Settings(minio_bucket="memoryhive-uploads"),
+        s3_client=stub,
+    )
+
+    service.ensure_bucket_exists()
+
+    assert stub.created_buckets == ["memoryhive-uploads"]

@@ -1,28 +1,36 @@
 /**
  * ReviewReminderBanner
  *
- * Shows a reminder for items that are 3+ days old (demo; real = 7 days).
+ * Shows an escalating in-app review reminder for saved items:
+ *  - 1st reminder: 1 minute after creation
+ *  - After 1st Keep: 1 hour later
+ *  - After 2nd+ Keep: 1 day later
  * User gets 2 options per item:
- *  - Keep  → dismiss now, remind again in 10 days (demo; real = 30-40 days)
+ *  - Keep  → dismiss now, schedule next reminder (1 hour, then 1 day)
  *  - Delete → permanently delete the item from storage
  *
  * State is tracked per item in localStorage so reminders survive page reloads.
  */
 
 import { Bell, Trash2, BookmarkCheck, X } from 'lucide-react';
-import { useMemo, useState, useCallback, useRef } from 'react';
+import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
 import type { Item } from '../types/api';
 import { useLibraryStore } from '../store/libraryStore';
 
-// ── Timing constants (demo values) ──────────────────────────────────────────
-const FIRST_REMINDER_MS  = 3  * 24 * 60 * 60 * 1000; // 3 days  (real: 7 days)
-const KEEP_REMINDER_MS   = 10 * 24 * 60 * 60 * 1000; // 10 days (real: 30-40 days)
+// ── Timing constants (escalating: 1 min -> 1 hour -> 1 day) ──────────────────
+const FIRST_REMINDER_MS = 1 * 60 * 1000;       // 1 minute
+const KEEP_SCHEDULE_MS = [
+  60 * 60 * 1000,                              // 1 hour (after 1st Keep)
+  24 * 60 * 60 * 1000,                         // 1 day  (after 2nd+ Keep)
+] as const;
+const TICK_INTERVAL_MS = 15 * 1000;            // re-check due items every 15s
 
 // ── localStorage helpers ─────────────────────────────────────────────────────
 const STORAGE_KEY = 'memoryhive:review-state-v2';
 
 interface ItemReviewState {
   nextReminderAt?: number; // timestamp: when to show again after "Keep"
+  keepCount?: number;      // number of times user clicked "Keep"
   deleted?: true;          // user chose to delete — never show again
 }
 
@@ -44,23 +52,32 @@ function saveState(state: ReviewStateMap): void {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function isDue(item: Item, state: ReviewStateMap): boolean {
+function getNextKeepDelayMs(keepCount: number): number {
+  const index = Math.min(keepCount, KEEP_SCHEDULE_MS.length - 1);
+  return KEEP_SCHEDULE_MS[index];
+}
+
+function isDue(item: Item, state: ReviewStateMap, now: number): boolean {
   if (item.is_archived) return false;
   const entry = state[item.id];
   if (entry?.deleted) return false;
 
-  const now = Date.now();
   if (entry?.nextReminderAt !== undefined) {
-    // Already kept once — show again only when the 10-day window is up
+    // Already kept — show again when the scheduled window (1h, then 1d) is up
     return now >= entry.nextReminderAt;
   }
-  // First-time: show after 3 days from creation
+  // First-time: show after 1 minute from creation
   return now - new Date(item.created_at).getTime() >= FIRST_REMINDER_MS;
 }
 
-function formatRelative(isoString: string): string {
-  const days = Math.floor((Date.now() - new Date(isoString).getTime()) / 86_400_000);
-  if (days === 0) return 'today';
+function formatRelative(isoString: string, now: number): string {
+  const elapsedMs = Math.max(0, now - new Date(isoString).getTime());
+  const minutes = Math.floor(elapsedMs / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(elapsedMs / 3_600_000);
+  if (hours < 24) return `${hours} hr${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(elapsedMs / 86_400_000);
   if (days === 1) return 'yesterday';
   return `${days} days ago`;
 }
@@ -75,11 +92,17 @@ export default function ReviewReminderBanner({ items }: Props) {
 
   // Local copy of review state — drives re-renders on user action
   const [reviewState, setReviewState] = useState<ReviewStateMap>(loadState);
+  const [now, setNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Items currently needing attention
   const dueItems = useMemo(
-    () => items.filter((item) => isDue(item, reviewState)),
-    [items, reviewState],
+    () => items.filter((item) => isDue(item, reviewState, now)),
+    [items, reviewState, now],
   );
 
   // Track which cards are in a "confirming delete" state
@@ -90,14 +113,20 @@ export default function ReviewReminderBanner({ items }: Props) {
   const [, forceRender] = useState(0);
 
   const updateItemState = useCallback((id: string, patch: ItemReviewState) => {
-    const next = { ...loadState(), [id]: { ...loadState()[id], ...patch } };
+    const current = loadState();
+    const next = { ...current, [id]: { ...current[id], ...patch } };
     saveState(next);
     setReviewState(next);
   }, []);
 
   // ── Keep ──────────────────────────────────────────────────────────────────
   const handleKeep = useCallback((id: string) => {
-    updateItemState(id, { nextReminderAt: Date.now() + KEEP_REMINDER_MS });
+    const currentKeepCount = loadState()[id]?.keepCount ?? 0;
+    const delayMs = getNextKeepDelayMs(currentKeepCount);
+    updateItemState(id, {
+      keepCount: currentKeepCount + 1,
+      nextReminderAt: Date.now() + delayMs,
+    });
   }, [updateItemState]);
 
   // ── Delete ────────────────────────────────────────────────────────────────
@@ -147,6 +176,8 @@ export default function ReviewReminderBanner({ items }: Props) {
         {visible.map((item) => {
           const isConfirming = confirmingDelete.has(item.id);
           const isDeleting   = deletingRef.current.has(item.id);
+          const keepCount    = reviewState[item.id]?.keepCount ?? 0;
+          const nextDelayLabel = keepCount === 0 ? '1 hour' : '1 day';
           const label = item.title || item.url || item.raw_text?.slice(0, 60) || 'Untitled item';
 
           return (
@@ -155,7 +186,7 @@ export default function ReviewReminderBanner({ items }: Props) {
               <div className="review-reminder-card-body">
                 <span className="review-reminder-title" title={label}>{label}</span>
                 <span className="review-reminder-meta">
-                  Saved {formatRelative(item.created_at)} · Review to keep or delete
+                  Saved {formatRelative(item.created_at, now)} · Review to keep or delete
                 </span>
               </div>
 
@@ -168,7 +199,7 @@ export default function ReviewReminderBanner({ items }: Props) {
                       type="button"
                       className="rrb-btn rrb-keep"
                       onClick={() => handleKeep(item.id)}
-                      title="Keep this item — remind me again in 10 days"
+                      title={`Keep this item — remind me again in ${nextDelayLabel}`}
                     >
                       <BookmarkCheck size={14} aria-hidden="true" />
                       Keep

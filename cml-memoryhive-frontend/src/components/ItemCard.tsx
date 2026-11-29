@@ -87,7 +87,7 @@ export default function ItemCard({
                   fontSize: '11px',
                   display: 'inline-block',
                   marginBottom: '4px',
-                  color: item.summary_attribution.includes('Ollama') ? '#0284c7' : '#64748b',
+                  color: (item.summary_attribution.includes('Gemini') || item.summary_attribution.includes('Ollama')) ? '#0284c7' : '#64748b',
                   fontWeight: 600,
                 }}
               >

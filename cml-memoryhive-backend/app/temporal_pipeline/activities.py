@@ -71,7 +71,7 @@ async def _load_item_and_job(
         job = await session.get(ProcessingJob, request.job_id)
         if item is None or job is None:
             raise ApplicationError(
-                "Analysis item or job was not found", non_retryable=True
+                "Analysis item or job was not found", non_retryable=False
             )
         if item.analysis_version != request.analysis_version:
             raise ApplicationError("Analysis request is stale", non_retryable=True)

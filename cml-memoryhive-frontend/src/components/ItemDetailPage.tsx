@@ -48,6 +48,48 @@ export default function ItemDetailPage() {
     return () => window.clearInterval(timer);
   }, [initialize, processingActive]);
 
+  useEffect(() => {
+    if (!item) return;
+    const meta = item.metadata ?? {};
+    const analysis = meta.analysis as { enrichment_errors?: string[] } | undefined;
+    const imageMeta = meta.image_analysis as { warnings?: string[]; vision?: { provider?: string; model?: string; status?: string } } | undefined;
+    const enrichment = meta.enrichment as {
+      provider?: string;
+      model?: string;
+      usage?: { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null };
+    } | undefined;
+    const allErrors = [
+      ...(Array.isArray(analysis?.enrichment_errors) ? analysis.enrichment_errors : []),
+      ...(Array.isArray(imageMeta?.warnings) ? imageMeta.warnings : []),
+      item.analysis_error || '',
+      item.processing_error || '',
+    ].filter(Boolean);
+    const exhausted = allErrors.some((entry) =>
+      /rate_limit|budget_exceeded|resource_exhausted|quota|429/i.test(entry),
+    );
+    const authError = allErrors.some((entry) =>
+      /authentication|authorization|401|403/i.test(entry),
+    );
+    const usedGemini =
+      enrichment?.provider === 'gemini' ||
+      imageMeta?.vision?.provider === 'gemini' ||
+      meta.ocr_engine === 'gemini' ||
+      meta.extraction_engine === 'gemini' ||
+      allErrors.some((entry) => entry.toLowerCase().includes('gemini'));
+
+    console.log('[Gemini Token Check]', {
+      itemId: item.id,
+      usedGemini,
+      tokensExhausted: exhausted,
+      authError,
+      status: exhausted ? 'EXHAUSTED' : authError ? 'AUTH_ERROR' : usedGemini ? 'OK' : 'NOT_USED',
+      provider: enrichment?.provider ?? imageMeta?.vision?.provider ?? meta.ocr_engine ?? meta.extraction_engine ?? 'none',
+      model: enrichment?.model ?? imageMeta?.vision?.model ?? null,
+      tokenUsage: enrichment?.usage ?? null,
+      errors: allErrors,
+    });
+  }, [item]);
+
   if (store.isLoading && !store.initialized) {
     return <div className="page"><section className="empty-state" aria-label="Loading item"><span className="brand-loader" /></section></div>;
   }
@@ -64,6 +106,8 @@ export default function ItemDetailPage() {
   const TypeIcon = icons[item.type];
   const category = store.categories.find((record) => record.id === item.category_id);
   const previewUrl = item.metadata?.preview_url as string | undefined;
+  const documentAsset = item.type === 'document' ? item.assets[0] : undefined;
+  const detailedSummary = (item.metadata?.enrichment as { detailed_summary?: string | null } | undefined)?.detailed_summary;
   const imageAnalysis = item.metadata?.image_analysis as
     | { objects?: unknown; stages?: { ocr?: string; vision?: string } }
     | undefined;
@@ -145,10 +189,34 @@ export default function ItemDetailPage() {
 
       <div className="detail-layout">
         <article className="detail-content">
-          {previewUrl && (
+          {item.type === 'screenshot' && previewUrl && (
             <figure className="detail-image">
               <img src={previewUrl} alt={`Captured screen: ${item.title || 'Untitled capture'}`} />
             </figure>
+          )}
+          {documentAsset && (
+            <section className="content-section" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div>
+                <span className="section-label">Uploaded document</span>
+                <p style={{ margin: '4px 0 0', fontWeight: 600 }}>
+                  {documentAsset.original_filename || item.title || 'Document'}
+                  <small style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontWeight: 400 }}>
+                    ({Math.max(1, Math.round(documentAsset.size_bytes / 1024))} KB)
+                  </small>
+                </p>
+              </div>
+              {previewUrl && (
+                <a
+                  className="button secondary"
+                  href={previewUrl}
+                  download={documentAsset.original_filename || 'document'}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open file <ExternalLink size={16} />
+                </a>
+              )}
+            </section>
           )}
           {item.summary && (
             <section className="content-section summary-section">
@@ -160,8 +228,8 @@ export default function ItemDetailPage() {
                       fontSize: '11px',
                       padding: '2px 8px',
                       borderRadius: '12px',
-                      background: item.summary_attribution.includes('Ollama') ? '#e0f2fe' : '#f1f5f9',
-                      color: item.summary_attribution.includes('Ollama') ? '#0369a1' : '#475569',
+                      background: (item.summary_attribution.includes('Gemini') || item.summary_attribution.includes('Ollama')) ? '#e0f2fe' : '#f1f5f9',
+                      color: (item.summary_attribution.includes('Gemini') || item.summary_attribution.includes('Ollama')) ? '#0369a1' : '#475569',
                       fontWeight: 600,
                     }}
                   >
@@ -170,6 +238,9 @@ export default function ItemDetailPage() {
                 )}
               </div>
               <p>{item.summary}</p>
+              {detailedSummary && detailedSummary !== item.summary && (
+                <p style={{ marginTop: '10px', fontSize: '15px', color: 'var(--text-secondary)' }}>{detailedSummary}</p>
+              )}
             </section>
           )}
           <AISuggestionsPanel item={item} onChanged={() => store.initialize(true)} />
@@ -201,12 +272,17 @@ export default function ItemDetailPage() {
               )}
             </section>
           )}
-          {item.extracted_text && (
-            <details className="extracted-text">
+          {item.extracted_text ? (
+            <details className="extracted-text" open>
               <summary>Extracted text</summary>
-              <p>{item.extracted_text}</p>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{item.extracted_text}</p>
             </details>
-          )}
+          ) : item.type === 'document' && item.processing_status === 'ready' ? (
+            <details className="extracted-text" open>
+              <summary>Extracted text</summary>
+              <p>No readable text could be extracted from this document.</p>
+            </details>
+          ) : null}
         </article>
 
         <aside className="detail-aside" aria-label="Item information">

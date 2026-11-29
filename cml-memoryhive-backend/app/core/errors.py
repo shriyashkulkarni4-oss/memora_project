@@ -1,11 +1,14 @@
 """Stable JSON error responses for every API route."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 ERROR_CODES = {
     400: "BAD_REQUEST",
@@ -17,6 +20,8 @@ ERROR_CODES = {
     415: "UNSUPPORTED_MEDIA_TYPE",
     422: "VALIDATION_ERROR",
     429: "RATE_LIMITED",
+    500: "INTERNAL_ERROR",
+    503: "SERVICE_UNAVAILABLE",
 }
 
 
@@ -58,5 +63,18 @@ def install_error_handlers(app: FastAPI) -> None:
                 422,
                 "Request validation failed",
                 jsonable_encoder(exception.errors()),
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(
+        _request: Request, exception: Exception
+    ) -> JSONResponse:
+        logger.exception("Unhandled API exception: %s", exception)
+        return JSONResponse(
+            status_code=500,
+            content=error_payload(
+                500,
+                "Internal server error",
             ),
         )

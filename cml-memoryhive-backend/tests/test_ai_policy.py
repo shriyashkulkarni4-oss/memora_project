@@ -167,7 +167,7 @@ async def test_every_task_resolves_explicit_provider_model_and_capability() -> N
 
 
 async def test_vision_rejects_non_local_routes_even_when_external_ai_is_allowed() -> None:
-    with pytest.raises(ValidationError, match="AI_VISION_ROUTE must be ollama"):
+    with pytest.raises(ValidationError, match="AI_VISION_ROUTE must use gemini or ollama"):
         local_settings(
             ai_vision_route="openrouter:cloud-vision",
             ai_external_content_allowed=True,

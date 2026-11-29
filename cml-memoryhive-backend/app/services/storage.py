@@ -5,8 +5,10 @@ import os
 import uuid
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from fastapi import UploadFile
 
@@ -22,6 +24,7 @@ class StorageService:
         self,
         settings: Settings | None = None,
         s3_client: Any | None = None,
+        s3_config: Config | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         scheme = "https" if self.settings.minio_secure else "http"
@@ -31,9 +34,14 @@ class StorageService:
             aws_access_key_id=self.settings.minio_access_key,
             aws_secret_access_key=self.settings.minio_secret_key,
             region_name="us-east-1",
+            config=s3_config,
         )
         self.bucket = self.settings.minio_bucket
         self._bucket_ready = False
+
+    def ensure_bucket_exists(self) -> None:
+        """Ensure the configured object storage bucket exists."""
+        self._ensure_bucket_exists()
 
     def _ensure_bucket_exists(self) -> None:
         """Create the configured bucket on first storage operation."""
@@ -97,14 +105,15 @@ class StorageService:
 
         try:
             self._ensure_bucket_exists()
+            safe_filename = quote(original_filename or "unknown", safe=" ._-()")
             self.s3_client.put_object(
                 Bucket=self.bucket,
                 Key=file_key,
                 Body=content,
                 ContentType=content_type,
                 Metadata={
-                    "original-filename": original_filename or "unknown",
-                    "user-id": user_id or "unknown",
+                    "original-filename": safe_filename,
+                    "user-id": str(user_id or "unknown"),
                 },
             )
             return {
@@ -112,7 +121,7 @@ class StorageService:
                 "file_size": len(content),
                 "content_type": content_type,
             }
-        except ClientError as exc:
+        except (ClientError, Exception) as exc:
             logger.exception("Failed to upload file")
             raise RuntimeError("Failed to upload file") from exc
 

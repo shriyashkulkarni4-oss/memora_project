@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import os
 import re
 import socket
 import time
@@ -14,7 +15,6 @@ from io import BytesIO
 from typing import Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
-import os
 import httpx
 import pypdf
 import pypdfium2
@@ -272,10 +272,9 @@ class ContentProcessor:
         is_pdf = content.startswith(b"%PDF")
         if is_pdf:
             return await self._process_pdf_document(content, value)
-        else:
-            return self._process_text_document(content, value)
+        return await self._process_text_document(content, value)
 
-    def _process_text_document(
+    async def _process_text_document(
         self, content: bytes, value: ExtractionInput
     ) -> ExtractedDocument:
         try:
@@ -292,7 +291,11 @@ class ContentProcessor:
             extracted_text=extracted or None,
             normalized_text=extracted.casefold() or None,
             language=detect_language(extracted),
-            metadata={"document_type": "text", "size_bytes": len(content)},
+            metadata={
+                "document_type": "text",
+                "size_bytes": len(content),
+                "extraction_engine": "text",
+            },
         )
 
     async def _process_pdf_document(
@@ -400,6 +403,7 @@ class ContentProcessor:
         stage_status = {"ocr": "failed", "vision": "disabled"}
         warnings: list[str] = []
         extracted = ""
+        ocr_engine = "tesseract"
         visual_description = None
         objects: list[str] = []
         suggested_tags: list[str] = []
@@ -424,6 +428,7 @@ class ContentProcessor:
                 await asyncio.to_thread(self.ocr, prepared_image)
             )
             stage_status["ocr"] = "completed"
+            ocr_engine = "tesseract"
         except Exception as exc:
             warnings.append(f"ocr:{type(exc).__name__}")
 
@@ -505,7 +510,7 @@ class ContentProcessor:
             "objects": objects,
             "suggested_tags": suggested_tags,
             "stages": stage_status,
-            "ocr": {"engine": "tesseract", "status": stage_status["ocr"]},
+            "ocr": {"engine": ocr_engine, "status": stage_status["ocr"]},
             "vision": {"status": stage_status["vision"], **vision_provenance},
             "warnings": warnings,
         }
@@ -516,7 +521,7 @@ class ContentProcessor:
             normalized_text=extracted.casefold() or None,
             language=detect_language(extracted),
             visual_description=visual_description,
-            metadata={"ocr_engine": "tesseract", "image_analysis": image_metadata},
+            metadata={"ocr_engine": ocr_engine, "image_analysis": image_metadata},
         )
 
     async def _link(self, value: ExtractionInput) -> ExtractedDocument:
@@ -531,7 +536,7 @@ class ContentProcessor:
                 extracted_text=extracted,
                 normalized_text=extracted.casefold(),
                 language=detect_language(extracted),
-                metadata={"resolved_url": final_url},
+                metadata={"resolved_url": final_url, "extraction_engine": "text"},
             )
 
         parser = ReadableHtmlParser()
@@ -560,7 +565,7 @@ class ContentProcessor:
             extracted_text=extracted or None,
             normalized_text=extracted.casefold() or None,
             language=detect_language(extracted),
-            metadata={"resolved_url": final_url},
+            metadata={"resolved_url": final_url, "extraction_engine": "html_parser"},
         )
 
     async def enrich(

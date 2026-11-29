@@ -152,6 +152,19 @@ class Settings(BaseSettings):
     ollama_timeout_seconds: float = 30
     n8n_timeout_seconds: float = 15
 
+    # Google Gemini (primary multimodal OCR, document/link extraction, enrichment)
+    gemini_enabled: bool = False
+    gemini_api_key: SecretStr | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_model: str = "gemini-3.6-flash"
+    gemini_vision_model: str | None = None
+    gemini_embedding_model: str | None = None
+    gemini_max_tokens: int = 4096
+    gemini_temperature: float = 0.1
+    gemini_timeout_seconds: float = 60
+    gemini_max_payload_bytes: int = 20 * 1024 * 1024
+    gemini_ocr_enabled: bool = True
+
     # OpenRouter is opt-in and never inferred from the presence of a key.
     openrouter_enabled: bool = False
     openrouter_api_key: SecretStr | None = None
@@ -389,6 +402,7 @@ class Settings(BaseSettings):
         ):
             errors.append("AI embedding chunk overlap must be smaller than chunk size")
         providers = {
+            "gemini",
             "ollama",
             "openrouter",
             "huggingface",
@@ -396,6 +410,7 @@ class Settings(BaseSettings):
             "openai_compatible",
         }
         configured = {
+            "gemini": self.gemini_enabled and bool(self.gemini_api_key),
             "ollama": self.ollama_enabled and bool(self.ollama_base_url),
             "openrouter": self.openrouter_enabled
             and bool(self.openrouter_api_key)
@@ -409,6 +424,7 @@ class Settings(BaseSettings):
             and bool(self.openai_compatible_model),
         }
         enabled = {
+            "gemini": self.gemini_enabled,
             "ollama": self.ollama_enabled,
             "openrouter": self.openrouter_enabled,
             "huggingface": self.huggingface_enabled,
@@ -416,6 +432,7 @@ class Settings(BaseSettings):
             "openai_compatible": self.openai_compatible_enabled,
         }
         external = {
+            "gemini": False,
             "openrouter": True,
             "huggingface": True,
             "ollama": self.ollama_deployment_type == "third_party",
@@ -431,20 +448,24 @@ class Settings(BaseSettings):
             vision_provider, separator, vision_model = (
                 self.ai_vision_route.partition(":")
             )
-            if (
-                vision_provider != "ollama"
-                or not separator
-                or vision_model != "moondream:1.8b"
-            ):
-                errors.append("AI_VISION_ROUTE must be ollama:moondream:1.8b")
-            if self.ollama_deployment_type not in {"local", "self_hosted"}:
-                errors.append(
-                    "AI_VISION_ROUTE requires a local or self-hosted Ollama deployment"
-                )
-            if not self.ollama_enabled or not self.ollama_base_url:
-                errors.append(
-                    "AI_VISION_ROUTE requires OLLAMA_ENABLED and OLLAMA_BASE_URL"
-                )
+            if vision_provider == "gemini":
+                if not self.gemini_enabled or not self.gemini_api_key:
+                    errors.append(
+                        "AI_VISION_ROUTE with gemini requires GEMINI_ENABLED and GEMINI_API_KEY"
+                    )
+            elif vision_provider == "ollama":
+                if not separator or vision_model != "moondream:1.8b":
+                    errors.append("AI_VISION_ROUTE with ollama must be ollama:moondream:1.8b")
+                if self.ollama_deployment_type not in {"local", "self_hosted"}:
+                    errors.append(
+                        "AI_VISION_ROUTE requires a local or self-hosted Ollama deployment"
+                    )
+                if not self.ollama_enabled or not self.ollama_base_url:
+                    errors.append(
+                        "AI_VISION_ROUTE requires OLLAMA_ENABLED and OLLAMA_BASE_URL"
+                    )
+            else:
+                errors.append("AI_VISION_ROUTE must use gemini or ollama:moondream:1.8b")
         for task in (
             "summarization",
             "enrichment",

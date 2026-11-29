@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
@@ -16,6 +17,9 @@ from app.ai.gateway import (
     VisionRequest,
     VisionResponse,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def raise_for_provider_status(response: httpx.Response, provider: ProviderType) -> None:
@@ -33,6 +37,18 @@ def raise_for_provider_status(response: httpx.Response, provider: ProviderType) 
         code = ProviderErrorCode.UNAVAILABLE
     else:
         code = ProviderErrorCode.INVALID_REQUEST
+    detail = ""
+    try:
+        detail = response.text[:300].replace("\n", " ").strip()
+    except Exception:
+        detail = ""
+    logger.warning(
+        "AI provider HTTP error: provider=%s status=%s code=%s detail=%s",
+        provider.value,
+        response.status_code,
+        code.value,
+        detail,
+    )
     retry_after: float | None = None
     if response.headers.get("retry-after"):
         try:

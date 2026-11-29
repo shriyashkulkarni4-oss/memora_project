@@ -6,7 +6,6 @@ import pytest
 from sqlalchemy import select
 
 from app.ai.budgets import DatabaseBudgetGuard
-from app.api.v1.items import _text_match_condition
 from app.ai.contracts import (
     EmbeddingRequest,
     EmbeddingResult,
@@ -16,6 +15,7 @@ from app.ai.contracts import (
 )
 from app.ai.gateway import AIGateway, ProviderCapability, ProviderLimits, ProviderType
 from app.ai.reranking import RerankingPipeline
+from app.api.v1.items import _clean_search_snippet, _text_match_condition
 from app.config import Settings
 from app.models import AIUsageEvent, DocumentChunk, EmbeddingIndex, Item, ItemEmbedding
 from tests.test_core_api import register_and_login
@@ -285,3 +285,14 @@ async def test_optional_reranking_is_candidate_bounded_and_cost_recorded(
     assert usage is not None
     assert usage.status == "completed"
     assert usage.total_tokens == 10
+
+
+async def test_clean_search_snippet_strips_internal_context_block() -> None:
+    raw = (
+        "You can hit the gym hard, eat clean.\n\n"
+        "Context:\nTitle: Thought\nSummary: You can hit the gym hard, eat clean."
+    )
+    assert _clean_search_snippet(raw) == "You can hit the gym hard, eat clean."
+    assert _clean_search_snippet("Context:\nTitle: Thought") is None
+    assert _clean_search_snippet("Title: qr") is None
+    assert _clean_search_snippet(None) is None

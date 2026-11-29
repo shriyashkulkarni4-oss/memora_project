@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     ai_structured_enrichment_enabled: bool = True
     ai_embeddings_enabled: bool = True
     ai_suggestions_enabled: bool = True
+    local_embeddings_enabled: bool = False
+    local_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    local_embedding_cache_dir: str | None = None
     ai_embedding_dimensions: int = 768
     ai_embedding_normalization: Literal["l2", "none"] = "l2"
     ai_embedding_index_version: int = 1
@@ -403,6 +406,7 @@ class Settings(BaseSettings):
             errors.append("AI embedding chunk overlap must be smaller than chunk size")
         providers = {
             "gemini",
+            "local",
             "ollama",
             "openrouter",
             "huggingface",
@@ -411,6 +415,7 @@ class Settings(BaseSettings):
         }
         configured = {
             "gemini": self.gemini_enabled and bool(self.gemini_api_key),
+            "local": self.local_embeddings_enabled and bool(self.local_embedding_model),
             "ollama": self.ollama_enabled and bool(self.ollama_base_url),
             "openrouter": self.openrouter_enabled
             and bool(self.openrouter_api_key)
@@ -425,6 +430,7 @@ class Settings(BaseSettings):
         }
         enabled = {
             "gemini": self.gemini_enabled,
+            "local": self.local_embeddings_enabled,
             "ollama": self.ollama_enabled,
             "openrouter": self.openrouter_enabled,
             "huggingface": self.huggingface_enabled,
@@ -433,6 +439,7 @@ class Settings(BaseSettings):
         }
         external = {
             "gemini": False,
+            "local": False,
             "openrouter": True,
             "huggingface": True,
             "ollama": self.ollama_deployment_type == "third_party",
@@ -445,8 +452,8 @@ class Settings(BaseSettings):
             if provider not in providers:
                 errors.append(f"unknown external AI provider: {provider}")
         if self.ai_vision_route:
-            vision_provider, separator, vision_model = (
-                self.ai_vision_route.partition(":")
+            vision_provider, separator, vision_model = self.ai_vision_route.partition(
+                ":"
             )
             if vision_provider == "gemini":
                 if not self.gemini_enabled or not self.gemini_api_key:

@@ -20,6 +20,7 @@ from app.ai.contracts import (
 
 
 class ProviderType(str, Enum):
+    LOCAL = "local"
     OLLAMA = "ollama"
     GEMINI = "gemini"
     OPENROUTER = "openrouter"

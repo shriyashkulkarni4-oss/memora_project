@@ -6,6 +6,7 @@ from app.ai.gateway import AIGateway, ProviderLimits
 from app.ai.providers import (
     GeminiAdapter,
     HuggingFaceAdapter,
+    LocalEmbeddingAdapter,
     N8nAdapter,
     OllamaAdapter,
     OpenAICompatibleAdapter,
@@ -152,6 +153,14 @@ def build_ai_gateway(
                 deployment_type=settings.n8n_deployment_type,
                 client=client,
                 limits=limits(settings.n8n_timeout_seconds),
+            )
+        )
+    if settings.local_embeddings_enabled:
+        adapters.append(
+            LocalEmbeddingAdapter(
+                default_model=settings.local_embedding_model,
+                cache_dir=settings.local_embedding_cache_dir,
+                limits=limits(30),
             )
         )
     if settings.ollama_enabled and settings.ollama_base_url:

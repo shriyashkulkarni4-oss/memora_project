@@ -101,6 +101,7 @@ class ExtractedDocument:
     metadata: dict[str, Any] = field(default_factory=dict)
     contract_version: int = ANALYSIS_CONTRACT_VERSION
     visual_description: str | None = None
+    context_text: str | None = None
 
     def __post_init__(self) -> None:
         if not self.item_id:
@@ -114,6 +115,36 @@ class ExtractedDocument:
             "visual_description",
             _clean_optional(self.visual_description, maximum=4_000),
         )
+        object.__setattr__(
+            self,
+            "context_text",
+            _clean_optional(self.context_text, maximum=10_000),
+        )
+
+
+def build_item_context_text(
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    notes: str | None = None,
+    summary: str | None = None,
+    tags: tuple[str, ...] | list[str] = (),
+) -> str | None:
+    """Build optional user/item context for semantic chunking."""
+    parts: list[str] = []
+    for label, raw in (
+        ("Title", title),
+        ("Description", description),
+        ("Notes", notes),
+        ("Summary", summary),
+    ):
+        cleaned = " ".join(raw.split()) if raw else ""
+        if cleaned:
+            parts.append(f"{label}: {cleaned}")
+    tag_list = [cleaned for value in tags if (cleaned := " ".join(str(value).split()))]
+    if tag_list:
+        parts.append(f"Tags: {', '.join(dict.fromkeys(tag_list))}")
+    return "\n".join(parts)[:10_000] if parts else None
 
 
 @dataclass(frozen=True)
@@ -311,7 +342,8 @@ class AnalysisResult:
             },
             enrichment_attempted=enrichment.attempted,
             enrichment_succeeded=enrichment.succeeded,
-            enrichment_errors=tuple(enrichment.errors) + tuple(
+            enrichment_errors=tuple(enrichment.errors)
+            + tuple(
                 f"image_{stage}_failed"
                 for stage, status in (
                     image_analysis.get("stages", {}).items()
@@ -353,6 +385,11 @@ def chunk_document(
             )
         else:
             text = f"Visual description:\n{document.visual_description}"
+    if document.context_text:
+        if text:
+            text = f"{text}\n\nContext:\n{document.context_text}"
+        else:
+            text = document.context_text
     if not text:
         return ()
     chunks: list[ContentChunk] = []

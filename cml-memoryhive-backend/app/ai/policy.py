@@ -79,6 +79,7 @@ def _default_model(
     if task == AITask.EMBEDDINGS:
         return {
             ProviderType.GEMINI: settings.gemini_embedding_model,
+            ProviderType.LOCAL: settings.local_embedding_model,
             ProviderType.OLLAMA: settings.ollama_embedding_model,
             ProviderType.OPENROUTER: settings.openrouter_embedding_model,
             ProviderType.HUGGINGFACE: settings.huggingface_embedding_model,
@@ -89,6 +90,7 @@ def _default_model(
         return settings.gemini_vision_model or settings.gemini_model
     return {
         ProviderType.GEMINI: settings.gemini_model,
+        ProviderType.LOCAL: None,
         ProviderType.OLLAMA: settings.ollama_model,
         ProviderType.OPENROUTER: settings.openrouter_model,
         ProviderType.HUGGINGFACE: settings.huggingface_chat_model,
@@ -98,7 +100,7 @@ def _default_model(
 
 
 def _is_external(settings: Settings, provider: ProviderType) -> bool:
-    if provider == ProviderType.GEMINI:
+    if provider in {ProviderType.GEMINI, ProviderType.LOCAL}:
         return False
     if provider in {ProviderType.OPENROUTER, ProviderType.HUGGINGFACE}:
         return True
@@ -112,6 +114,7 @@ def _is_external(settings: Settings, provider: ProviderType) -> bool:
 def _provider_enabled(settings: Settings, provider: ProviderType) -> bool:
     return {
         ProviderType.GEMINI: settings.gemini_enabled,
+        ProviderType.LOCAL: settings.local_embeddings_enabled,
         ProviderType.OLLAMA: settings.ollama_enabled,
         ProviderType.N8N: settings.n8n_enabled,
         ProviderType.OPENROUTER: settings.openrouter_enabled,

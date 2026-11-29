@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.ai.contracts import ExtractedDocument
+from app.ai.contracts import ExtractedDocument, build_item_context_text
 from app.ai.embedding_pipeline import EmbeddingPipeline
 from app.ai.gateway import ProviderError
 from app.models import AnalysisStatus, Item, ProcessingJob, ProcessingStatus, Tag, User
@@ -102,7 +102,7 @@ class ProcessingWorker:
                 job = await session.get(ProcessingJob, job_id)
                 item = await session.scalar(
                     select(Item)
-                    .options(selectinload(Item.assets))
+                    .options(selectinload(Item.assets), selectinload(Item.tags))
                     .where(Item.id == job.item_id if job else "")
                 )
                 if job is None or item is None or item.deleted_at is not None:
@@ -127,6 +127,13 @@ class ProcessingWorker:
                     )
                 )
                 value = processing_input(item, job)
+                item_context = build_item_context_text(
+                    title=item.title,
+                    description=item.description,
+                    notes=item.notes,
+                    summary=item.summary,
+                    tags=[tag.name for tag in item.tags],
+                )
             result = await self.processor.process(value)
             await self._complete(job_id, result)
             gateway = getattr(self.processor, "ai_gateway", None)
@@ -146,6 +153,7 @@ class ProcessingWorker:
                             visual_description=result.visual_description,
                             normalized_text=result.normalized_text,
                             language=result.language,
+                            context_text=item_context,
                         ),
                         user_id=value.user_id or "",
                     )
@@ -184,7 +192,9 @@ class ProcessingWorker:
                     await persist_enrichment_record(
                         session, item, result, completed_at=now
                     )
-                    attribution = (item.item_metadata or {}).get("summary_attribution", "Summary updated")
+                    attribution = (item.item_metadata or {}).get(
+                        "summary_attribution", "Summary updated"
+                    )
                     logger.info("Item %s: %s", item.id, attribution)
             job.status = "completed"
             job.locked_at = None

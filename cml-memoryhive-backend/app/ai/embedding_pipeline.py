@@ -7,12 +7,14 @@ from dataclasses import dataclass
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from app.ai.budgets import DatabaseBudgetGuard
 from app.ai.contracts import (
     ContentChunk,
     EmbeddingRequest,
     ExtractedDocument,
+    build_item_context_text,
     chunk_document,
 )
 from app.ai.gateway import (
@@ -458,25 +460,48 @@ async def backfill_embeddings(
         pipeline.settings.ai_embedding_backfill_max_items_per_minute,
     )
     async with pipeline.session_factory() as session:
-        query = select(Item).where(
-            Item.deleted_at.is_(None),
-            or_(Item.extracted_text.is_not(None), Item.visual_description.is_not(None)),
+        query = (
+            select(Item)
+            .options(selectinload(Item.tags))
+            .where(
+                Item.deleted_at.is_(None),
+                or_(
+                    Item.extracted_text.is_not(None),
+                    Item.visual_description.is_not(None),
+                    Item.raw_text.is_not(None),
+                    Item.title.is_not(None),
+                    Item.description.is_not(None),
+                    Item.notes.is_not(None),
+                    Item.summary.is_not(None),
+                ),
+            )
         )
         if cursor:
             query = query.where(Item.id > cursor)
-        items = list(await session.scalars(query.order_by(Item.id).limit(batch + 1)))
+        items = list(
+            (await session.scalars(query.order_by(Item.id).limit(batch + 1))).unique()
+        )
     page_items = items[:batch]
     outcomes: list[EmbeddingOutcome] = []
     for item in page_items:
+        extracted_text = item.extracted_text or item.raw_text
+        context_text = build_item_context_text(
+            title=item.title,
+            description=item.description,
+            notes=item.notes,
+            summary=item.summary,
+            tags=[tag.name for tag in item.tags],
+        )
         outcomes.append(
             await pipeline.embed_document(
                 ExtractedDocument(
                     item_id=item.id,
                     analysis_version=item.analysis_version,
-                    extracted_text=item.extracted_text,
+                    extracted_text=extracted_text,
                     visual_description=item.visual_description,
                     normalized_text=item.normalized_text,
                     language=item.language,
+                    context_text=context_text,
                 ),
                 user_id=item.user_id,
             )

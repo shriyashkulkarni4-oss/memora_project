@@ -51,7 +51,10 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
   const [sort, setSort] = useState('newest');
   const query = store.query;
   const search = store.search;
+  const setQuery = store.setQuery;
+  const setTypeFilter = store.setTypeFilter;
   const pageTitle = mode === 'favorites' ? 'Favorites' : mode === 'archive' ? 'Archive' : 'Library';
+  const paramQuery = searchParams.get('q') ?? '';
   const requestedType = searchParams.get('type');
   const typeFilter = typeOptions.some((option) => option.value === requestedType) ? requestedType as ItemType : 'all';
   const category = searchParams.get('category') ?? 'all';
@@ -62,15 +65,20 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
   const summaryFilter = requestedSummary !== null && requestedSummary in summaryLabels ? requestedSummary as SummaryFilter : null;
   const effectiveSummaryFilter = mode === 'library' ? summaryFilter : null;
 
-  const updateFilters = useCallback((updates: Record<string, string | string[] | null>) => {
+  const updateFilters = useCallback((updates: Record<string, string | string[] | null>, options?: { replace?: boolean }) => {
     const next = new URLSearchParams(searchParams);
     Object.entries(updates).forEach(([key, value]) => {
       next.delete(key);
       if (Array.isArray(value)) value.forEach((entry) => next.append(key, entry));
       else if (value) next.set(key, value);
     });
-    setSearchParams(next);
+    setSearchParams(next, options);
   }, [searchParams, setSearchParams]);
+
+  const clearQueryAndFilters = useCallback((extraUpdates: Record<string, string | string[] | null> = {}) => {
+    setQuery('');
+    updateFilters({ ...extraUpdates, q: null }, { replace: true });
+  }, [setQuery, updateFilters]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void search(query), 250);
@@ -78,13 +86,21 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
   }, [query, search]);
 
   useEffect(() => {
-    const paramQuery = searchParams.get('q') ?? '';
-    if (paramQuery !== store.query) store.setQuery(paramQuery);
-  }, [searchParams, store]);
+    const normalized = query.trim();
+    if (paramQuery === normalized) return undefined;
+    const timer = window.setTimeout(() => {
+      updateFilters({ q: normalized || null }, { replace: true });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [paramQuery, query, updateFilters]);
 
   useEffect(() => {
-    if (typeFilter !== store.typeFilter) store.setTypeFilter(typeFilter);
-  }, [store, typeFilter]);
+    if (paramQuery !== useLibraryStore.getState().query) setQuery(paramQuery);
+  }, [paramQuery, setQuery]);
+
+  useEffect(() => {
+    if (typeFilter !== useLibraryStore.getState().typeFilter) setTypeFilter(typeFilter);
+  }, [setTypeFilter, typeFilter]);
 
   const applySummaryFilter = useCallback((item: Item) => {
     const current = effectiveSummaryFilter ?? (mode === 'favorites' ? 'favorites' : mode === 'archive' ? 'archived' : 'saved');
@@ -105,12 +121,15 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
       if (topic !== 'all' && !enrichment?.topics?.includes(topic)) return false;
       if (tagFilters.length && !tagFilters.every((tag) => item.tags.some((itemTag) => itemTag.name === tag))) return false;
       if (!query) return true;
+      if (store.searchResults && item.search_match) return true;
       return [
         item.title,
         item.description,
+        item.visual_description,
         item.summary,
         item.raw_text,
         item.extracted_text,
+        item.notes,
         item.url,
         item.source,
         ...item.tags.map((tag) => tag.name),
@@ -119,6 +138,10 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
     return records.sort((a, b) => {
       if (sort === 'oldest') return a.created_at.localeCompare(b.created_at);
       if (sort === 'title') return (a.title || '').localeCompare(b.title || '');
+      if (query && store.searchResults && sort === 'newest') {
+        const diff = (b.search_match?.score ?? 0) - (a.search_match?.score ?? 0);
+        if (diff !== 0) return diff;
+      }
       return b.created_at.localeCompare(a.created_at);
     });
   }, [applySummaryFilter, category, classification, sort, store.items, store.query, store.searchResults, tagFilters, topic, typeFilter]);
@@ -133,10 +156,7 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
     ...(store.query.trim() ? [{
       id: 'q',
       label: `Search: ${store.query.trim()}`,
-      onRemove: () => {
-        store.setQuery('');
-        updateFilters({ q: null });
-      },
+      onRemove: () => clearQueryAndFilters(),
     }] : []),
     ...(typeFilter !== 'all' ? [{
       id: 'type',
@@ -208,17 +228,11 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
             id="library-search"
             type="search"
             value={store.query}
-            onChange={(event) => {
-              store.setQuery(event.target.value);
-              updateFilters({ q: event.target.value || null });
-            }}
+            onChange={(event) => setQuery(event.target.value)}
             placeholder="Search title, text, source, or tag"
           />
           {store.query && (
-            <button type="button" onClick={() => {
-              store.setQuery('');
-              updateFilters({ q: null });
-            }} title="Clear search">
+            <button type="button" onClick={() => clearQueryAndFilters()} title="Clear search">
               <X size={17} />
               <span className="sr-only">Clear search</span>
             </button>
@@ -296,8 +310,7 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
         <FilterPills
           pills={activePills}
           onClear={activePills.length ? () => {
-            store.setQuery('');
-            updateFilters({ q: null, type: null, category: null, tag: null, summary: null });
+            clearQueryAndFilters({ type: null, category: null, tag: null, summary: null });
           } : undefined}
         />
       </section>
@@ -313,14 +326,19 @@ export default function LibraryPage({ mode = 'library' }: { mode?: LibraryMode }
             />
           ))}
         </section>
+      ) : store.isSearching ? (
+        <section className="empty-state" aria-live="polite">
+          <span className="brand-loader" />
+          <h2>Searching your memories…</h2>
+          <p>Matching titles, extracted text, and meaning.</p>
+        </section>
       ) : (
         <section className="empty-state">
           <Search size={28} />
           <h2>No matching items</h2>
           <p>Adjust the current search or filters.</p>
           <button className="button secondary" type="button" onClick={() => {
-            store.setQuery('');
-            updateFilters({ q: null, type: null, category: null, tag: null, summary: null });
+            clearQueryAndFilters({ type: null, category: null, tag: null, summary: null });
           }}>Clear filters</button>
         </section>
       )}

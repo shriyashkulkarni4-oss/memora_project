@@ -268,6 +268,18 @@ def _text_match_condition(value: str):
     return searchable, text_matches, pattern
 
 
+def _clean_search_snippet(snippet: str | None) -> str | None:
+    """Strip internal embedding context markers before returning UI snippets."""
+    if not snippet:
+        return None
+    cleaned = snippet.split("\n\nContext:\n", 1)[0].strip()
+    if not cleaned or cleaned.startswith("Context:\n"):
+        return None
+    if cleaned.startswith("Title:") and "\n" not in cleaned:
+        return None
+    return cleaned
+
+
 async def _rank_search(
     db: DbSession,
     base_query,
@@ -375,8 +387,10 @@ async def _rank_search(
                     )
                     if similarity < current_settings.ai_search_semantic_threshold:
                         continue
-                    snippet = chunk_text.get(
-                        (vector.item_id, vector.analysis_version, vector.chunk_id)
+                    snippet = _clean_search_snippet(
+                        chunk_text.get(
+                            (vector.item_id, vector.analysis_version, vector.chunk_id)
+                        )
                     )
                     if (
                         vector.item_id not in best

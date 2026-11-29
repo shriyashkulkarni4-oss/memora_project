@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -107,6 +108,7 @@ class User(Base):
     ai_external_processing_allowed: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
     )
+    daily_token_limit: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, server_default=func.now()
     )
@@ -804,4 +806,37 @@ class ItemInteraction(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, server_default=func.now()
+    )
+
+
+class AIRuntimeConfig(Base):
+    __tablename__ = "ai_runtime_configs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default="default")
+    active_preset: Mapped[str] = mapped_column(String(40), default="ollama")
+    provider: Mapped[str] = mapped_column(String(40), default="ollama")
+    model: Mapped[str | None] = mapped_column(String(255))
+    base_url: Mapped[str | None] = mapped_column(String(512))
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text)
+    plan_name: Mapped[str | None] = mapped_column(String(120))
+    external_content_allowed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    daily_token_budget: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    monthly_token_budget: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    daily_cost_budget_usd: Mapped[float] = mapped_column(
+        Float, default=0.0, server_default="0"
+    )
+    monthly_cost_budget_usd: Mapped[float] = mapped_column(
+        Float, default=0.0, server_default="0"
+    )
+    per_user_daily_token_quota: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, server_default=func.now()
     )

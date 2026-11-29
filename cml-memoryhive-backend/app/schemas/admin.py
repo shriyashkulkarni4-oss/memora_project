@@ -238,3 +238,115 @@ class AdminProcessingJobsPage(BaseModel):
     total: int
     limit: int = Field(ge=1)
     offset: int = Field(ge=0)
+
+
+class AdminDependencyHealth(BaseModel):
+    name: str
+    status: Literal["healthy", "degraded", "unavailable", "disabled"]
+    latency_ms: int | None = None
+    detail: str | None = None
+
+
+class AdminWorkerStatus(BaseModel):
+    component: str
+    alive: bool
+    last_heartbeat_at: datetime | None = None
+    age_seconds: int | None = None
+    detail: str | None = None
+
+
+class AdminSystemHealthResponse(BaseModel):
+    overall_status: Literal["healthy", "degraded", "unhealthy"]
+    checked_at: datetime
+    queue_depth: int
+    oldest_pending_age_seconds: int | None = None
+    worker_alert: str | None = None
+    workers: list[AdminWorkerStatus]
+    dependencies: list[AdminDependencyHealth]
+    ollama_models: list[str] = Field(default_factory=list)
+
+
+class AIProviderPresetOption(BaseModel):
+    preset: str
+    label: str
+    provider: str
+    default_base_url: str
+    default_model: str
+    available_models: list[str]
+    plan_name: str
+    requires_api_key: bool
+    external: bool
+
+
+class AdminAIBudgetLimits(BaseModel):
+    daily_token_budget: int = Field(ge=0)
+    monthly_token_budget: int = Field(ge=0)
+    daily_cost_budget_usd: float = Field(ge=0)
+    monthly_cost_budget_usd: float = Field(ge=0)
+    per_user_daily_token_quota: int = Field(ge=0)
+
+
+class AdminAIUsageSummary(BaseModel):
+    today_tokens: int
+    today_input_tokens: int
+    today_output_tokens: int
+    today_cost_usd: float
+    today_requests: int
+    month_tokens: int
+    month_input_tokens: int
+    month_output_tokens: int
+    month_cost_usd: float
+    month_requests: int
+    remaining_daily_tokens: int | None = None
+    remaining_monthly_tokens: int | None = None
+    remaining_daily_cost_usd: float | None = None
+    remaining_monthly_cost_usd: float | None = None
+
+
+class AdminUserTokenUsage(BaseModel):
+    user_id: str
+    email: str
+    name: str | None
+    role: UserRole
+    is_active: bool
+    daily_token_limit: int | None = None
+    effective_daily_limit: int
+    today_tokens: int
+    remaining_today_tokens: int | None = None
+    month_tokens: int
+    month_cost_usd: float
+    today_requests: int
+
+
+class AdminAIBudgetsResponse(BaseModel):
+    active_preset: str
+    provider: str
+    model: str | None
+    base_url: str | None
+    plan_name: str | None
+    api_key_configured: bool
+    external_content_allowed: bool
+    presets: list[AIProviderPresetOption]
+    budgets: AdminAIBudgetLimits
+    usage: AdminAIUsageSummary
+    users: list[AdminUserTokenUsage]
+    recent_runs: list[AdminAIRunResponse]
+
+
+class AdminAIRuntimeUpdateRequest(BaseModel):
+    active_preset: str = Field(min_length=1, max_length=40)
+    provider: Literal["ollama", "openai_compatible", "openrouter", "huggingface"]
+    model: str = Field(min_length=1, max_length=255)
+    base_url: str | None = Field(default=None, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    plan_name: str | None = Field(default=None, max_length=120)
+    external_content_allowed: bool = False
+    daily_token_budget: int = Field(default=0, ge=0)
+    monthly_token_budget: int = Field(default=0, ge=0)
+    daily_cost_budget_usd: float = Field(default=0.0, ge=0)
+    monthly_cost_budget_usd: float = Field(default=0.0, ge=0)
+    per_user_daily_token_quota: int = Field(default=0, ge=0)
+
+
+class AdminUserTokenLimitUpdate(BaseModel):
+    daily_token_limit: int | None = Field(default=None, ge=0)

@@ -1,5 +1,5 @@
 import type {
-  AdminAIProviderHealth, AdminAnalysisOperations, AdminBackupRunResult, AdminBackupStatus, AdminDashboard, AdminProcessingJob, AdminProcessingJobsPage, AdminUser, AdminUsersPage, AISuggestionDecision, AISuggestionOverview, Category, CreateItemRequest,
+  AdminAIBudgets, AdminAIProviderHealth, AdminAIRuntimeUpdate, AdminAnalysisOperations, AdminBackupRunResult, AdminBackupStatus, AdminDashboard, AdminProcessingJob, AdminProcessingJobsPage, AdminSystemHealth, AdminUser, AdminUsersPage, AdminUserTokenUsage, AISuggestionDecision, AISuggestionOverview, Category, CreateItemRequest,
   DuplicateMatch, GroundedRecall, Item, ItemPage, ItemStats, ItemType, ManagedTag, MemoryFeedback, MemoryMatch, ProcessingStatus, ResurfacingPage, UpdateItemRequest, User,
 } from '../types/api';
 
@@ -259,6 +259,7 @@ export const accountApi = {
 
 export const adminApi = {
   dashboard: () => request<AdminDashboard>('/admin/dashboard'),
+  systemHealth: () => request<AdminSystemHealth>('/admin/system/health'),
   backupStatus: () => request<AdminBackupStatus>('/admin/backup'),
   runBackup: () => request<AdminBackupRunResult>('/admin/backup/run', { method: 'POST' }),
   processingJobs: (filters: { status?: 'pending' | 'processing' | 'completed' | 'failed'; limit?: number; offset?: number } = {}) =>
@@ -271,6 +272,11 @@ export const adminApi = {
     request<AdminProcessingJob>(`/admin/items/${id}/reanalyze`, { method: 'POST', body: JSON.stringify({ confirmation: 'REANALYZE' }) }),
   analysisOperations: () => request<AdminAnalysisOperations>('/admin/analysis/operations'),
   providerHealth: () => request<AdminAIProviderHealth[]>('/admin/ai/providers/health'),
+  aiBudgets: () => request<AdminAIBudgets>('/admin/ai/budgets'),
+  updateAiRuntime: (data: AdminAIRuntimeUpdate) =>
+    request<AdminAIBudgets>('/admin/ai/runtime', { method: 'PUT', body: JSON.stringify(data) }),
+  updateUserTokenLimit: (userId: string, daily_token_limit: number | null) =>
+    request<AdminUserTokenUsage>(`/admin/users/${userId}/token-limit`, { method: 'PATCH', body: JSON.stringify({ daily_token_limit }) }),
   users: (filters: { limit?: number; offset?: number } = {}) =>
     request<AdminUsersPage>(`/admin/users${queryString(filters)}`),
   updateUser: (id: string, data: { role?: AdminUser['role']; is_active?: boolean }) =>

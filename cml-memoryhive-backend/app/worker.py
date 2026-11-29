@@ -3,6 +3,9 @@
 import asyncio
 import logging
 import signal
+import time
+
+from redis.asyncio import Redis
 
 from app.ai.audit import AIRunRecorder
 from app.ai.budgets import DatabaseBudgetGuard
@@ -37,8 +40,18 @@ async def run() -> None:
         except NotImplementedError:
             signal.signal(event, lambda _sig, _frame: stop.set())
     logger.info("Memoryhive processing worker started")
+    redis_client = Redis.from_url(settings.redis_url) if settings.redis_url else None
     try:
         while not stop.is_set():
+            if redis_client is not None:
+                try:
+                    await redis_client.set(
+                        "memoryhive:worker:heartbeat:database_worker",
+                        str(time.time()),
+                        ex=120,
+                    )
+                except Exception:
+                    pass
             if not await worker.run_once():
                 try:
                     await asyncio.wait_for(stop.wait(), settings.processing_poll_seconds)
@@ -47,6 +60,11 @@ async def run() -> None:
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        if redis_client is not None:
+            try:
+                await redis_client.aclose()
+            except Exception:
+                pass
         logger.info("Memoryhive processing worker stopped")
 
 

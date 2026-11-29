@@ -9,8 +9,18 @@ from sqlalchemy.orm import selectinload
 
 from app.ai.contracts import ExtractedDocument, build_item_context_text
 from app.ai.embedding_pipeline import EmbeddingPipeline
+from app.ai.factory import build_ai_gateway
 from app.ai.gateway import ProviderError
-from app.models import AnalysisStatus, Item, ProcessingJob, ProcessingStatus, Tag, User
+from app.models import (
+    AIRuntimeConfig,
+    AnalysisStatus,
+    Item,
+    ProcessingJob,
+    ProcessingStatus,
+    Tag,
+    User,
+)
+from app.services.ai_runtime import apply_runtime_config
 from app.observability import (
     ANALYSIS_OUTCOMES,
     SCHEDULE_TO_START,
@@ -36,6 +46,8 @@ class ProcessingWorker:
     ) -> None:
         self.session_factory = session_factory
         self.processor = processor
+        self._base_settings = getattr(processor, "settings", None)
+        self._runtime_config_stamp: datetime | None = None
 
     async def claim(self) -> str | None:
         now = datetime.now(timezone.utc)
@@ -119,8 +131,19 @@ class ProcessingWorker:
                         select(Tag.name).where(Tag.user_id == item.user_id)
                     )
                 )
+                runtime_config = await session.get(AIRuntimeConfig, "default")
+                if (
+                    runtime_config is not None
+                    and self._base_settings is not None
+                    and runtime_config.updated_at != self._runtime_config_stamp
+                ):
+                    effective = apply_runtime_config(self._base_settings, runtime_config)
+                    self.processor.settings = effective
+                    self.processor.ai_gateway = build_ai_gateway(effective)
+                    self._runtime_config_stamp = runtime_config.updated_at
                 item._external_ai_allowed = bool(
-                    await session.scalar(
+                    (runtime_config and runtime_config.external_content_allowed)
+                    or await session.scalar(
                         select(User.ai_external_processing_allowed).where(
                             User.id == item.user_id
                         )

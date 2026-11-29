@@ -12,6 +12,7 @@ from app.ai.policy import AITask, resolve_task_policy
 from app.config import Settings, get_settings
 from app.middleware.runtime import current_request_id
 from app.models import (
+    AIRuntimeConfig,
     AnalysisExecutionBackend,
     AnalysisStatus,
     Item,
@@ -21,6 +22,7 @@ from app.models import (
     User,
 )
 from app.observability import DISPATCH_TOTAL, safe_reason
+from app.services.ai_runtime import apply_runtime_config
 
 ACTIVE_JOB_STATUSES = ("pending", "scheduled", "processing")
 
@@ -85,13 +87,19 @@ async def request_item_analysis(
 
     mark_analysis_pending(item, now)
     item.updated_at = now
-    resolved_settings = settings or get_settings()
+    base_settings = settings or get_settings()
+    runtime_config = await session.get(AIRuntimeConfig, "default")
+    resolved_settings = apply_runtime_config(base_settings, runtime_config)
     user = await session.get(User, item.user_id)
+    external_allowed = bool(
+        (runtime_config and runtime_config.external_content_allowed)
+        or (user and user.ai_external_processing_allowed)
+    )
     decision = resolve_task_policy(
         resolved_settings,
         build_ai_gateway(resolved_settings),
         AITask.ENRICHMENT,
-        external_allowed_for_user=bool(user and user.ai_external_processing_allowed),
+        external_allowed_for_user=external_allowed,
     )
     job = ProcessingJob(
         id=str(uuid.uuid4()),

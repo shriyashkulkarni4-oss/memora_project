@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.gateway import ProviderError, ProviderErrorCode, ProviderType, ProviderUsage
 from app.config import Settings
-from app.models import AIUsageEvent
+from app.models import AIRuntimeConfig, AIUsageEvent, User
+from app.services.ai_runtime import apply_runtime_config
 
 
 @dataclass(frozen=True)
@@ -49,14 +50,16 @@ class DatabaseBudgetGuard:
             now = datetime.now(timezone.utc)
             day = now.replace(hour=0, minute=0, second=0, microsecond=0)
             month = day.replace(day=1)
+            runtime_config = await session.get(AIRuntimeConfig, "default")
+            effective_settings = apply_runtime_config(self.settings, runtime_config)
             await self._check_window(
                 session,
                 provider,
                 start=day,
                 user_id=None,
-                request_limit=self.settings.ai_daily_request_budget,
-                token_limit=self.settings.ai_daily_token_budget,
-                cost_limit=self.settings.ai_daily_cost_budget_usd,
+                request_limit=effective_settings.ai_daily_request_budget,
+                token_limit=effective_settings.ai_daily_token_budget,
+                cost_limit=effective_settings.ai_daily_cost_budget_usd,
                 estimated_tokens=estimated_tokens,
             )
             await self._check_window(
@@ -64,19 +67,26 @@ class DatabaseBudgetGuard:
                 provider,
                 start=month,
                 user_id=None,
-                request_limit=self.settings.ai_monthly_request_budget,
-                token_limit=self.settings.ai_monthly_token_budget,
-                cost_limit=self.settings.ai_monthly_cost_budget_usd,
+                request_limit=effective_settings.ai_monthly_request_budget,
+                token_limit=effective_settings.ai_monthly_token_budget,
+                cost_limit=effective_settings.ai_monthly_cost_budget_usd,
                 estimated_tokens=estimated_tokens,
             )
             if user_id:
+                user_record = await session.get(User, user_id)
+                per_user_daily_tokens = (
+                    user_record.daily_token_limit
+                    if user_record is not None
+                    and user_record.daily_token_limit is not None
+                    else effective_settings.ai_per_user_daily_token_quota
+                )
                 await self._check_window(
                     session,
                     provider,
                     start=day,
                     user_id=user_id,
-                    request_limit=self.settings.ai_per_user_daily_request_quota,
-                    token_limit=self.settings.ai_per_user_daily_token_quota,
+                    request_limit=effective_settings.ai_per_user_daily_request_quota,
+                    token_limit=per_user_daily_tokens,
                     cost_limit=0,
                     estimated_tokens=estimated_tokens,
                 )
@@ -85,8 +95,8 @@ class DatabaseBudgetGuard:
                     provider,
                     start=month,
                     user_id=user_id,
-                    request_limit=self.settings.ai_per_user_monthly_request_quota,
-                    token_limit=self.settings.ai_per_user_monthly_token_quota,
+                    request_limit=effective_settings.ai_per_user_monthly_request_quota,
+                    token_limit=effective_settings.ai_per_user_monthly_token_quota,
                     cost_limit=0,
                     estimated_tokens=estimated_tokens,
                 )

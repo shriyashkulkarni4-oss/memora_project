@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  Download,
   ExternalLink,
   FileText,
   Files,
@@ -179,6 +180,16 @@ export default function ItemDetailPage() {
           <button className="button secondary" type="button" onClick={beginEditing}>
             <Pencil size={17} /> Edit
           </button>
+          {previewUrl && (
+            <a
+              className="button secondary"
+              href={previewUrl}
+              download={item.assets[0]?.original_filename || `${item.title || 'image'}.png`}
+              title="Download image or document"
+            >
+              <Download size={17} /> Download
+            </a>
+          )}
           {item.url && (
             <a className="button primary" href={item.url} target="_blank" rel="noreferrer">
               Open <ExternalLink size={17} />
@@ -192,6 +203,15 @@ export default function ItemDetailPage() {
           {item.type === 'screenshot' && previewUrl && (
             <figure className="detail-image">
               <img src={previewUrl} alt={`Captured screen: ${item.title || 'Untitled capture'}`} />
+              <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end' }}>
+                <a
+                  className="button secondary"
+                  href={previewUrl}
+                  download={item.assets[0]?.original_filename || `${item.title || 'screenshot'}.png`}
+                >
+                  <Download size={16} /> Download Full Image
+                </a>
+              </div>
             </figure>
           )}
           {documentAsset && (

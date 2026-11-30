@@ -43,13 +43,13 @@ PROVIDER_PRESETS: dict[str, ProviderPreset] = {
     "gemini": ProviderPreset(
         preset="gemini",
         label="Google Gemini",
-        provider="openai_compatible",
-        default_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
-        default_model="gemini-2.0-flash",
-        available_models=("gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.5-pro"),
+        provider="gemini",
+        default_base_url="https://generativelanguage.googleapis.com/v1beta",
+        default_model="gemini-2.5-flash",
+        available_models=("gemini-2.5-flash", "gemini-3.6-flash", "gemini-2.0-flash", "gemini-1.5-flash"),
         plan_name="Google Gemini API",
         requires_api_key=True,
-        external=True,
+        external=False,
     ),
     "openai": ProviderPreset(
         preset="openai",
@@ -143,7 +143,21 @@ def apply_runtime_config(
     base_url = (config.base_url or "").strip() or None
     provider = config.provider
 
-    if provider == "ollama":
+    if provider == "gemini":
+        resolved_model = model or base_settings.gemini_model or "gemini-2.5-flash"
+        route = f"gemini:{resolved_model}"
+        updates.update(
+            {
+                "gemini_enabled": True,
+                "gemini_base_url": base_url or base_settings.gemini_base_url,
+                "gemini_model": resolved_model,
+                "ai_enrichment_route": route,
+                "ai_summarization_route": route,
+            }
+        )
+        if api_key:
+            updates["gemini_api_key"] = SecretStr(api_key)
+    elif provider == "ollama":
         resolved_model = model or base_settings.ollama_model
         route = f"ollama:{resolved_model}"
         updates.update(

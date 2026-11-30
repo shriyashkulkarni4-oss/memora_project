@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="100%" height="100%">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 26px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #64748b; }
+      .stage-num { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12px; font-weight: 800; fill: #ffffff; text-anchor: middle; }
+      .stage-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 16px; font-weight: 700; }
+      .stage-desc { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12.5px; fill: #475569; }
+      .section-hdr { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #1e293b; }
+    </style>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="100%" height="100%" fill="#f8fafc" rx="16"/>
+  <rect x="20" y="20" width="1160" height="640" fill="#ffffff" rx="12" stroke="#e2e8f0" stroke-width="1.5" />
+
+  <!-- Title -->
+  <text x="50" y="65" class="title">Memoryhive (Memora) — Workflow Pipeline</text>
+  <text x="50" y="90" class="subtitle">Part A: Temporal Durable AnalyzeItemWorkflow | Part B: Reciprocal Rank Fusion (RRF) Hybrid Search</text>
+
+  <!-- PART A: Ingestion Pipeline -->
+  <text x="50" y="130" class="section-hdr">Part A: Durable 4-Stage Ingestion Pipeline (AnalyzeItemWorkflow)</text>
+
+  <!-- Stage 1 -->
+  <g transform="translate(50, 150)" filter="url(#shadow)">
+    <rect width="250" height="210" rx="10" fill="#ffffff" stroke="#bae6fd" stroke-width="1.5"/>
+    <rect width="250" height="8" rx="4" fill="#0284c7"/>
+    <circle cx="35" cy="40" r="14" fill="#0284c7"/>
+    <text x="35" y="44" class="stage-num">01</text>
+    <text x="60" y="45" class="stage-title" fill="#0369a1">Extract Activity</text>
+    <text x="20" y="80" class="stage-desc">• Web: ReadableHtmlParser</text>
+    <text x="20" y="102" class="stage-desc">• PDF: pypdf page streamer</text>
+    <text x="20" y="124" class="stage-desc">• Images: Tesseract / Vision OCR</text>
+    <text x="20" y="146" class="stage-desc">• Cleans HTML, extracts tags</text>
+    <text x="20" y="168" class="stage-desc">• Checkpoint: stage_data['extraction']</text>
+    <text x="20" y="190" class="stage-desc">• Timeout: 180s | Max retries: 3</text>
+  </g>
+
+  <!-- Arrow 1 to 2 -->
+  <line x1="300" y1="255" x2="335" y2="255" stroke="#64748b" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2 -->
+  <g transform="translate(340, 150)" filter="url(#shadow)">
+    <rect width="250" height="210" rx="10" fill="#ffffff" stroke="#e9d5ff" stroke-width="1.5"/>
+    <rect width="250" height="8" rx="4" fill="#9333ea"/>
+    <circle cx="35" cy="40" r="14" fill="#9333ea"/>
+    <text x="35" y="44" class="stage-num">02</text>
+    <text x="60" y="45" class="stage-title" fill="#7e22ce">Enrich Activity</text>
+    <text x="20" y="80" class="stage-desc">• LLM: Gemini / OpenAI / Ollama</text>
+    <text x="20" y="102" class="stage-desc">• Generates short &amp; detailed summary</text>
+    <text x="20" y="124" class="stage-desc">• Extracts key topics &amp; entities</text>
+    <text x="20" y="146" class="stage-desc">• Auto-suggests relevant tags</text>
+    <text x="20" y="168" class="stage-desc">• Graceful degradation fallback</text>
+    <text x="20" y="190" class="stage-desc">• Timeout: 120s | Max retries: 3</text>
+  </g>
+
+  <!-- Arrow 2 to 3 -->
+  <line x1="590" y1="255" x2="625" y2="255" stroke="#64748b" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3 -->
+  <g transform="translate(630, 150)" filter="url(#shadow)">
+    <rect width="250" height="210" rx="10" fill="#ffffff" stroke="#fde68a" stroke-width="1.5"/>
+    <rect width="250" height="8" rx="4" fill="#d97706"/>
+    <circle cx="35" cy="40" r="14" fill="#d97706"/>
+    <text x="35" y="44" class="stage-num">03</text>
+    <text x="60" y="45" class="stage-title" fill="#b45309">Embed Activity</text>
+    <text x="20" y="80" class="stage-desc">• Text chunking (2000 char window)</text>
+    <text x="20" y="102" class="stage-desc">• 200 char chunk overlap</text>
+    <text x="20" y="124" class="stage-desc">• Generates 768d dense vectors</text>
+    <text x="20" y="146" class="stage-desc">• Model: multilingual-e5-base</text>
+    <text x="20" y="168" class="stage-desc">• Preserves token usage telemetry</text>
+    <text x="20" y="190" class="stage-desc">• Timeout: 120s | Max retries: 3</text>
+  </g>
+
+  <!-- Arrow 3 to 4 -->
+  <line x1="880" y1="255" x2="915" y2="255" stroke="#64748b" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4 -->
+  <g transform="translate(920, 150)" filter="url(#shadow)">
+    <rect width="230" height="210" rx="10" fill="#ffffff" stroke="#bbf7d0" stroke-width="1.5"/>
+    <rect width="230" height="8" rx="4" fill="#16a34a"/>
+    <circle cx="35" cy="40" r="14" fill="#16a34a"/>
+    <text x="35" y="44" class="stage-num">04</text>
+    <text x="60" y="45" class="stage-title" fill="#15803d">Persist Activity</text>
+    <text x="20" y="80" class="stage-desc">• Atomic PostgreSQL transaction</text>
+    <text x="20" y="102" class="stage-desc">• Updates summary &amp; metadata</text>
+    <text x="20" y="124" class="stage-desc">• Writes item_chunks &amp; vectors</text>
+    <text x="20" y="146" class="stage-desc">• Builds tsvector search index</text>
+    <text x="20" y="168" class="stage-desc">• Marks item as COMPLETED</text>
+    <text x="20" y="190" class="stage-desc">• Timeout: 60s | Max retries: 5</text>
+  </g>
+
+  <!-- PART B: Hybrid Search RRF -->
+  <text x="50" y="405" class="section-hdr">Part B: Explainable Hybrid Search (Reciprocal Rank Fusion)</text>
+
+  <g transform="translate(50, 425)" filter="url(#shadow)">
+    <rect width="1100" height="210" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+    <!-- Step 1: User Query -->
+    <rect x="25" y="65" width="160" height="80" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="105" y="98" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e293b" text-anchor="middle">User Query</text>
+    <text x="105" y="122" font-family="sans-serif" font-size="12" fill="#64748b" text-anchor="middle">"servlet installation"</text>
+
+    <!-- Branch Arrows -->
+    <path d="M 185 105 L 245 65" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M 185 105 L 245 145" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Path 1: Dense Vector -->
+    <rect x="250" y="30" width="260" height="70" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="265" y="55" font-family="sans-serif" font-size="13" font-weight="700" fill="#1d4ed8">1. Dense Vector Search (pgvector)</text>
+    <text x="265" y="75" font-family="sans-serif" font-size="11.5" fill="#475569">Cosine similarity on 768d embeddings</text>
+    <text x="265" y="90" font-family="sans-serif" font-size="11" fill="#3b82f6" font-weight="600">Captures semantic meaning &amp; intent</text>
+
+    <!-- Path 2: Sparse Lexical -->
+    <rect x="250" y="115" width="260" height="70" rx="8" fill="#faf5ff" stroke="#e9d5ff"/>
+    <text x="265" y="140" font-family="sans-serif" font-size="13" font-weight="700" fill="#7e22ce">2. Sparse Lexical Search (tsvector)</text>
+    <text x="265" y="160" font-family="sans-serif" font-size="11.5" fill="#475569">PostgreSQL full-text BM25 ranking</text>
+    <text x="265" y="175" font-family="sans-serif" font-size="11" fill="#9333ea" font-weight="600">Captures exact keywords &amp; technical terms</text>
+
+    <!-- Merge Arrows -->
+    <path d="M 510 65 L 565 105" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M 510 150 L 565 105" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Step 3: RRF Fusion -->
+    <rect x="570" y="45" width="260" height="120" rx="8" fill="#fffbeb" stroke="#fde68a"/>
+    <text x="585" y="72" font-family="sans-serif" font-size="13" font-weight="700" fill="#b45309">3. Reciprocal Rank Fusion (RRF)</text>
+    <text x="585" y="95" font-family="sans-serif" font-size="12" fill="#78350f" font-weight="600">RRF = Σ 1 / (60 + rank_i)</text>
+    <text x="585" y="118" font-family="sans-serif" font-size="11.5" fill="#475569">• Fuses parallel candidate lists</text>
+    <text x="585" y="136" font-family="sans-serif" font-size="11.5" fill="#475569">• Threshold filtering (score &gt; 0.01)</text>
+    <text x="585" y="154" font-family="sans-serif" font-size="11.5" fill="#475569">• Normalizes score discrepancies</text>
+
+    <!-- Arrow to Output -->
+    <line x1="830" y1="105" x2="875" y2="105" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- Step 4: Final Results -->
+    <rect x="880" y="55" width="195" height="100" rx="8" fill="#f0fdf4" stroke="#bbf7d0"/>
+    <text x="977" y="85" font-family="sans-serif" font-size="14" font-weight="700" fill="#15803d" text-anchor="middle">Ranked Results</text>
+    <text x="977" y="110" font-family="sans-serif" font-size="12" fill="#166534" text-anchor="middle">Explainable Scores</text>
+    <text x="977" y="130" font-family="sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">High Precision &amp; Recall</text>
+
+  </g>
+</svg>

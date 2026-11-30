@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.config import get_settings
 from app.models import (
     AIRun,
+    AIRuntimeConfig,
     AISuggestionFeedback,
     AISuggestionPreference,
     AnalysisStatus,
@@ -422,8 +423,10 @@ async def run_item_analysis(
         item._existing_tag_names = tuple(
             await session.scalars(select(Tag.name).where(Tag.user_id == item.user_id))
         )
+        runtime_config = await session.get(AIRuntimeConfig, "default")
         item._external_ai_allowed = bool(
-            await session.scalar(
+            (runtime_config and runtime_config.external_content_allowed)
+            or await session.scalar(
                 select(User.ai_external_processing_allowed).where(
                     User.id == item.user_id
                 )

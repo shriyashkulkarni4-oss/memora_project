@@ -402,9 +402,10 @@ def build_service(
             "healthcheck": {
                 "test": [
                     "CMD",
-                    "bash",
-                    "-c",
-                    'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /minio/health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n" >&3 && IFS= read -r status <&3 && case "$$status" in *200*) exit 0;; *) exit 1;; esac',
+                    "curl",
+                    "--fail",
+                    "--silent",
+                    "http://localhost:9000/minio/health/ready",
                 ],
                 "interval": "10s",
                 "timeout": "5s",

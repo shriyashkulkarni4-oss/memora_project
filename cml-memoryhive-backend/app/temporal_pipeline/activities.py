@@ -27,8 +27,9 @@ from app.ai.factory import build_ai_gateway
 from app.ai.gateway import ProviderError
 from app.config import get_settings
 from app.database import async_session_maker
-from app.models import AnalysisStatus, Item, ProcessingJob, Tag, User
+from app.models import AIRuntimeConfig, AnalysisStatus, Item, ProcessingJob, Tag, User
 from app.observability import ACTIVITY_DURATION, ANALYSIS_OUTCOMES, SCHEDULE_TO_START
+from app.services.ai_runtime import apply_runtime_config
 from app.services.analysis import (
     AnalysisOutcome,
     apply_processing_result,
@@ -81,11 +82,13 @@ async def _load_item_and_job(
             raise ApplicationError(
                 "Analysis cancellation requested", non_retryable=True
             )
+        runtime_config = await session.get(AIRuntimeConfig, "default")
         item._existing_tag_names = tuple(
             await session.scalars(select(Tag.name).where(Tag.user_id == item.user_id))
         )
         item._external_ai_allowed = bool(
-            await session.scalar(
+            (runtime_config and runtime_config.external_content_allowed)
+            or await session.scalar(
                 select(User.ai_external_processing_allowed).where(
                     User.id == item.user_id
                 )
@@ -203,7 +206,9 @@ async def enrich_item_activity(request: AnalysisWorkflowInput) -> AnalysisStageO
         raise ApplicationError("Extraction checkpoint is missing", non_retryable=True)
 
     await _update_stage(request, "enriching")
-    settings = get_settings()
+    async with async_session_maker() as session:
+        runtime_config = await session.get(AIRuntimeConfig, "default")
+    settings = apply_runtime_config(get_settings(), runtime_config)
     processor = ContentProcessor(
         get_storage_service(),
         settings,
@@ -265,7 +270,9 @@ async def embed_item_activity(request: AnalysisWorkflowInput) -> AnalysisStageOu
         visual_description=extracted_doc.visual_description,
         context_text=context_text,
     )
-    settings = get_settings()
+    async with async_session_maker() as session:
+        runtime_config = await session.get(AIRuntimeConfig, "default")
+    settings = apply_runtime_config(get_settings(), runtime_config)
     chunks = chunk_document(
         document,
         maximum_characters=settings.ai_embedding_chunk_characters,
